@@ -96,7 +96,8 @@ def upsert_document_batch(
                 ),
             )
             doc_row = cur.fetchone()
-            assert doc_row is not None
+            if doc_row is None:
+                raise RuntimeError(f"Failed to upsert document row for {doc.rel_path!r}")
             doc_id = int(doc_row[0])
 
             cur.execute("DELETE FROM chunks WHERE document_id = %s;", (doc_id,))

@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import psycopg
+from psycopg import sql as pg_sql
 from pydantic import BaseModel
 
 from pgvector_hybrid_rag_mcp.config import ALLOWED_FTS_CONFIGS
@@ -143,7 +144,8 @@ def search_lexical(
     folded_query = fold_accents(query)
     where_sql, filter_params = _build_filter_clause(filters)
 
-    fts_sql = f"""
+    fts_sql = pg_sql.SQL(
+        """
         WITH q AS (
             SELECT websearch_to_tsquery(%s::regconfig, unaccent(%s)) AS tsq
         )
@@ -154,10 +156,11 @@ def search_lexical(
         FROM chunks c
         JOIN documents d ON d.id = c.document_id
         CROSS JOIN q
-        WHERE {where_sql} AND c.tsv @@ q.tsq
+        WHERE {where} AND c.tsv @@ q.tsq
         ORDER BY combined_score DESC, c.chunk_id ASC
         LIMIT %s;
-    """
+        """
+    ).format(where=pg_sql.SQL(where_sql))
     fts_params = (cfg, query, *filter_params, limit)
 
     t0 = time.perf_counter()
@@ -169,20 +172,26 @@ def search_lexical(
         remaining = limit - len(hits)
         if remaining > 0:
             seen_ids = [h.chunk_id for h in hits]
-            trgm_exclude = "AND NOT (c.chunk_id = ANY(%s::text[]))" if seen_ids else ""
-            trgm_sql = f"""
+            trgm_exclude = (
+                pg_sql.SQL("AND NOT (c.chunk_id = ANY(%s::text[]))")
+                if seen_ids
+                else pg_sql.SQL("")
+            )
+            trgm_sql = pg_sql.SQL(
+                """
                 SELECT
                     c.chunk_id, c.rel_path, d.title, c.folder, c.section, c.heading_path, d.tags,
                     word_similarity(%s::text, c.search_text) AS combined_score,
                     c.content
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
-                WHERE {where_sql}
-                  {trgm_exclude}
+                WHERE {where}
+                  {exclude}
                   AND word_similarity(%s::text, c.search_text) >= %s
                 ORDER BY combined_score DESC, c.chunk_id ASC
                 LIMIT %s;
-            """
+                """
+            ).format(where=pg_sql.SQL(where_sql), exclude=trgm_exclude)
             trgm_params: list[object] = [folded_query, *filter_params]
             if seen_ids:
                 trgm_params.append(seen_ids)
@@ -205,17 +214,19 @@ def search_vector(
     where_sql, filter_params = _build_filter_clause(filters)
     use_iterative = filters.has_secondary_filters and supports_hnsw_iterative_scan(conn)
 
-    sql = f"""
+    sql = pg_sql.SQL(
+        """
         SELECT
             c.chunk_id, c.rel_path, d.title, c.folder, c.section, c.heading_path, d.tags,
             1.0 - (c.embedding <=> %s::vector) AS cosine_sim,
             c.content
         FROM chunks c
         JOIN documents d ON d.id = c.document_id
-        WHERE {where_sql}
+        WHERE {where}
         ORDER BY c.embedding <=> %s::vector ASC, c.chunk_id ASC
         LIMIT %s;
-    """
+        """
+    ).format(where=pg_sql.SQL(where_sql))
     params = (query_embedding, *filter_params, query_embedding, limit)
 
     t0 = time.perf_counter()
@@ -346,22 +357,25 @@ def explain_search(
         setup_sql.append(f"SET LOCAL hnsw.ef_search = {int(ef_search)};")
         if force_index:
             setup_sql.append("SET LOCAL enable_seqscan = off;")
-        sql = f"""
+        sql = pg_sql.SQL(
+            """
             SELECT c.chunk_id, 1.0 - (c.embedding <=> %s::vector) AS cosine_sim
             FROM chunks c
             JOIN documents d ON d.id = c.document_id
-            WHERE {where_sql}
+            WHERE {where}
             ORDER BY c.embedding <=> %s::vector ASC
             LIMIT %s;
-        """
+            """
+        ).format(where=pg_sql.SQL(where_sql))
         params: tuple[object, ...] = (query_embedding, *filter_params, query_embedding, top_k)
-        return explain_query(conn, sql, params, setup_sql=setup_sql)
+        return explain_query(conn, sql.as_string(conn), params, setup_sql=setup_sql)
 
     cfg = _get_collection_fts_config(conn, filters.collection)
     folded_query = fold_accents(query)
     if force_index:
         setup_sql.append("SET LOCAL enable_seqscan = off;")
-    sql = f"""
+    sql = pg_sql.SQL(
+        """
         WITH q AS (
             SELECT
                 websearch_to_tsquery(%s::regconfig, unaccent(%s)) AS tsq,
@@ -371,9 +385,10 @@ def explain_search(
         FROM chunks c
         JOIN documents d ON d.id = c.document_id
         CROSS JOIN q
-        WHERE {where_sql} AND (c.tsv @@ q.tsq OR word_similarity(q.raw_q, c.search_text) >= 0.12)
+        WHERE {where} AND (c.tsv @@ q.tsq OR word_similarity(q.raw_q, c.search_text) >= 0.12)
         ORDER BY fts_score DESC
         LIMIT %s;
-    """
+        """
+    ).format(where=pg_sql.SQL(where_sql))
     params = (cfg, query, folded_query, *filter_params, top_k)
-    return explain_query(conn, sql, params, setup_sql=setup_sql)
+    return explain_query(conn, sql.as_string(conn), params, setup_sql=setup_sql)

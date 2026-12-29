@@ -94,7 +94,8 @@ def _cmd_search(args: argparse.Namespace) -> int:
         f"Hits: {result['count']}"
     )
     hits = result["hits"]
-    assert isinstance(hits, list)
+    if not isinstance(hits, list):
+        raise RuntimeError("Unexpected search response format: 'hits' is not a list")
     for idx, hit in enumerate(hits, start=1):
         print(
             f"\n[{idx}] score={hit['score']:.4f} | {hit['rel_path']} "
@@ -117,14 +118,16 @@ def _cmd_status(args: argparse.Namespace) -> int:
         f"| pgvector={result['pgvector_version']}"
     )
     collections = result["collections"]
-    assert isinstance(collections, list)
+    if not isinstance(collections, list):
+        raise RuntimeError("Unexpected status response format: 'collections' is not a list")
     for col in collections:
         print(
             f"  - {col['name']}: docs={col['doc_count']} chunks={col['chunk_count']} "
             f"fts={col['fts_config']} model={col['embed_model']} ({col['embed_dim']}d)"
         )
     sizes = result["relation_sizes"]
-    assert isinstance(sizes, dict)
+    if not isinstance(sizes, dict):
+        raise RuntimeError("Unexpected status response format: 'relation_sizes' is not a dict")
     if sizes:
         print("Relation sizes:")
         for rel, info in sizes.items():
@@ -141,7 +144,8 @@ def _cmd_collections(args: argparse.Namespace) -> int:
 
     print(f"Default collection: {result['default_collection']}")
     cols = result["collections"]
-    assert isinstance(cols, list)
+    if not isinstance(cols, list):
+        raise RuntimeError("Unexpected collections response format: 'collections' is not a list")
     for col in cols:
         flag = "*" if col["is_default"] else " "
         print(
@@ -171,7 +175,8 @@ def _cmd_explain(args: argparse.Namespace) -> int:
         f"mode={result['mode']} ef_search={result['ef_search']} force_index={result['force_index']}"
     )
     plan = result["plan"]
-    assert isinstance(plan, list)
+    if not isinstance(plan, list):
+        raise RuntimeError("Unexpected explain response format: 'plan' is not a list")
     for line in plan:
         print(line)
     return 0

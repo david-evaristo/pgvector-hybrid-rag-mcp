@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
 import psycopg
+from psycopg import sql as pg_sql
 
 from pgvector_hybrid_rag_mcp.config import Settings
 from pgvector_hybrid_rag_mcp.core.chunker import Chunk
@@ -65,6 +67,8 @@ class LlamaIndexHybridPipeline:
             PrivateAttr,
         ) = _import_llama_index()
 
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table_name):
+            raise ValueError(f"Invalid table_name identifier: {table_name!r}")
         self.settings = settings
         self.table_name = table_name
         self.embed_dim = embed_dim
@@ -118,9 +122,9 @@ class LlamaIndexHybridPipeline:
         self._postprocessor = _CrossEncoderPostprocessor(reranker, top_n=5)
 
     def _reset_table(self) -> None:
-        full_table = f"data_{self.table_name}"
+        full_table = pg_sql.Identifier("public", f"data_{self.table_name}")
         with psycopg.connect(self.settings.dsn(), autocommit=True) as conn, conn.cursor() as cur:
-            cur.execute(f"DROP TABLE IF EXISTS public.{full_table};")
+            cur.execute(pg_sql.SQL("DROP TABLE IF EXISTS {};").format(full_table))
 
     def build(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         self._reset_table()
@@ -171,9 +175,9 @@ class LlamaIndexHybridPipeline:
         )
         self.ingest_ms = (time.perf_counter() - t0) * 1000.0
 
-        full_table = f"data_{self.table_name}"
+        full_table = pg_sql.Identifier("public", f"data_{self.table_name}")
         with psycopg.connect(self.settings.dsn(), autocommit=True) as conn, conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM public.{full_table};")
+            cur.execute(pg_sql.SQL("SELECT COUNT(*) FROM {};").format(full_table))
             row = cur.fetchone()
             self.row_count = int(row[0]) if row else 0
 

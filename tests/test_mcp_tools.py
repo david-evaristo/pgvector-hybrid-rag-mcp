@@ -32,6 +32,20 @@ def test_server_registers_expected_six_tools_without_loading_models(tmp_path: Pa
     server = create_server(ctx)
 
     assert server is not None
+    assert server.name == "pgvector-hybrid-rag-mcp"
+    assert server.website_url == "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
+    assert server.icons is not None and len(server.icons) == 1
+    assert server.icons[0].sizes == ["96x96"]
+    assert server.instructions is not None
+    for tool_name in (
+        "rag_list_collections",
+        "rag_status",
+        "rag_search",
+        "rag_get_document",
+        "rag_ingest",
+        "rag_explain",
+    ):
+        assert tool_name in server.instructions
     assert ctx.models.embedder_loaded is False
     assert ctx.models.reranker_loaded is False
 

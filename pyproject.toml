@@ -43,6 +43,7 @@ dependencies = [
     "pydantic-settings>=2.0",
     "pyyaml>=6.0",
     "python-dotenv>=1.0",
+    "starlette>=0.40",
 ]
 
 [project.urls]
@@ -62,6 +63,7 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.9",
     "mypy>=1.14",
+    "bandit>=1.8",
 ]
 
 [project.scripts]
@@ -79,6 +81,7 @@ only-include = [
     "data/golden_queries.jsonl",
     "scripts",
     "README.md",
+    "PRIVACY.md",
     "LICENSE",
     "pyproject.toml",
 ]

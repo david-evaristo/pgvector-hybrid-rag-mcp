@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as package_version
 from typing import Any, Literal
 
 from fastmcp import FastMCP
+from mcp.types import Icon
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from pgvector_hybrid_rag_mcp.tools import (
     AppContext,
@@ -19,11 +24,49 @@ from pgvector_hybrid_rag_mcp.tools import (
     run_rag_status,
 )
 
+_PACKAGE_NAME = "pgvector-hybrid-rag-mcp"
+_FALLBACK_VERSION = "0.1.0"
+_WEBSITE_URL = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
+_ICON_URL = (
+    "https://raw.githubusercontent.com/david-evaristo/"
+    "pgvector-hybrid-rag-mcp/main/docs/assets/logo-96.png"
+)
+_SERVER_INSTRUCTIONS = (
+    "Persistent, incremental, multilingual (PT-BR/EN) hybrid RAG server backed by "
+    "PostgreSQL + pgvector (HNSW), tsvector/unaccent + pg_trgm, RRF (k=60), and optional "
+    "CPU ONNX cross-encoder reranking. Use rag_list_collections to discover configured "
+    "collections, rag_status to verify database health and index sizes, rag_search to run "
+    "hybrid/vector/lexical retrieval with optional folder/tag/frontmatter filters and rerank, "
+    "rag_get_document to safely read full Markdown notes returned by search, rag_ingest to "
+    "incrementally sync pre-configured collections (supports dry_run), and rag_explain to "
+    "inspect rollback-safe EXPLAIN (ANALYZE, BUFFERS) plans. If PostgreSQL is unreachable, "
+    "ask the user to start the container via './scripts/pgvector-db.sh start' and verify "
+    "RAG_PGHOST / RAG_PGPORT settings."
+)
+
+
+def _get_version() -> str:
+    try:
+        return package_version(_PACKAGE_NAME)
+    except PackageNotFoundError:
+        return _FALLBACK_VERSION
+
 
 def create_server(ctx: AppContext | None = None) -> FastMCP:
-    """Create and configure the FastMCP server with all 6 RAG tools."""
+    """Create and configure the FastMCP server with metadata, /health, and all 6 RAG tools."""
     app_ctx = ctx or AppContext.from_settings()
-    mcp = FastMCP("pgvector-hybrid-rag-mcp")
+    mcp = FastMCP(
+        name=_PACKAGE_NAME,
+        version=_get_version(),
+        website_url=_WEBSITE_URL,
+        icons=[Icon(src=_ICON_URL, mime_type="image/png", sizes=["96x96"])],
+        instructions=_SERVER_INSTRUCTIONS,
+        mask_error_details=True,
+    )
+
+    @mcp.custom_route("/health", methods=["GET"])
+    async def _health(_request: Request) -> Response:
+        return JSONResponse({"status": "ok", "service": _PACKAGE_NAME})
 
     @mcp.tool()
     def rag_search(
@@ -111,7 +154,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
 
     parser = argparse.ArgumentParser(
-        prog="pgvector-hybrid-rag-mcp",
+        prog=_PACKAGE_NAME,
         description="Run the pgvector-hybrid-rag-mcp FastMCP server.",
     )
     parser.add_argument(
