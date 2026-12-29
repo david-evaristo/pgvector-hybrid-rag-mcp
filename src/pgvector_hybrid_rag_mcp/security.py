@@ -49,18 +49,30 @@ def resolve_within_root(root: Path, rel_path: str | Path) -> Path:
     return target_resolved
 
 
+def _strip_dot_slash(path: str) -> str:
+    posix = path.replace("\\", "/")
+    while posix.startswith("./"):
+        posix = posix[2:]
+    return posix.lstrip("/")
+
+
 def should_exclude(rel_path: str, exclude_globs: list[str]) -> bool:
     """Match a POSIX relative path against exclude globs, handling recursive ``dir/**`` patterns."""
-    posix = rel_path.replace("\\", "/").lstrip("./")
+    posix = _strip_dot_slash(rel_path)
+    segments = posix.split("/")
     for raw_pattern in exclude_globs:
-        pattern = raw_pattern.replace("\\", "/").lstrip("./")
+        pattern = _strip_dot_slash(raw_pattern)
+        # Match "**/<segment>/**" at root or any nested directory depth.
+        if pattern.startswith("**/") and pattern.endswith("/**"):
+            target = pattern[3:-3].strip("/")
+            if target and "/" not in target and target in segments:
+                return True
         if pattern.endswith("/**"):
             prefix = pattern[:-3].rstrip("/")
             if prefix and (posix == prefix or posix.startswith(prefix + "/")):
                 return True
         if fnmatch.fnmatch(posix, pattern):
             return True
-        # Match directory-name wildcards at any depth, e.g. ".obsidian/**" inside a subfolder.
         if pattern.startswith("**/") and fnmatch.fnmatch(posix, pattern[3:]):
             return True
     return False

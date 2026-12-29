@@ -66,6 +66,20 @@ async def test_fastmcp_list_tools_exposes_six_tools(tmp_path: Path):
         "rag_ingest",
         "rag_explain",
     }
+    for tool in tools:
+        ann = tool.annotations
+        assert ann is not None, f"Tool {tool.name} missing annotations"
+        dumped = ann.model_dump(by_alias=True, exclude_none=True)
+        for field in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+            assert field in dumped, f"Tool {tool.name} missing serialized hint {field}"
+            assert isinstance(dumped[field], bool), (
+                f"Tool {tool.name}.{field} must be bool, got {dumped[field]!r}"
+            )
+        assert dumped["destructiveHint"] is False
+        assert dumped["idempotentHint"] is True
+        assert dumped["openWorldHint"] is False
+        expected_ro = tool.name != "rag_ingest"
+        assert dumped["readOnlyHint"] is expected_ro
 
 
 def test_rag_ingest_rejects_unconfigured_collection(tmp_path: Path):

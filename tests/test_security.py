@@ -68,3 +68,12 @@ def test_should_exclude_recursive_directory_globs():
     assert should_exclude(".trash/old.md", globs) is True
     assert should_exclude("06-Sessions/session-1.md", globs) is False
     assert should_exclude("01-Projects/app/readme.md", globs) is False
+
+
+def test_should_exclude_nested_double_star_segments():
+    globs = ["arquivados/**", "**/.venv/**", "**/node_modules/**"]
+    assert should_exclude("arquivados/legacy/README.md", globs) is True
+    assert should_exclude(".venv/__probe__", globs) is True
+    assert should_exclude("apps/ai-agents/.venv/__probe__", globs) is True
+    assert should_exclude("apps/web/node_modules/pkg/README.md", globs) is True
+    assert should_exclude("apps/ai-agents/README.md", globs) is False

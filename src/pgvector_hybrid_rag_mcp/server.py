@@ -10,7 +10,7 @@ from importlib.metadata import version as package_version
 from typing import Any, Literal
 
 from fastmcp import FastMCP
-from mcp.types import Icon
+from mcp.types import Icon, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -25,7 +25,7 @@ from pgvector_hybrid_rag_mcp.tools import (
 )
 
 _PACKAGE_NAME = "pgvector-hybrid-rag-mcp"
-_FALLBACK_VERSION = "0.1.0"
+_FALLBACK_VERSION = "0.1.1"
 _WEBSITE_URL = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
 _ICON_URL = (
     "https://raw.githubusercontent.com/david-evaristo/"
@@ -68,7 +68,20 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
     async def _health(_request: Request) -> Response:
         return JSONResponse({"status": "ok", "service": _PACKAGE_NAME})
 
-    @mcp.tool()
+    _READ_ONLY_ANNOTATIONS = ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+    _INGEST_ANNOTATIONS = ToolAnnotations(
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+
+    @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
     def rag_search(
         query: str,
         collection: str | None = None,
@@ -96,7 +109,7 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
             ef_search=ef_search,
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
     def rag_get_document(
         rel_path: str,
         collection: str | None = None,
@@ -110,17 +123,17 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
             max_chars=max_chars,
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
     def rag_list_collections() -> dict[str, object]:
         """List configured collections and live PostgreSQL document/chunk counts."""
         return run_rag_list_collections(app_ctx)
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
     def rag_status(collection: str | None = None) -> dict[str, object]:
         """Report PostgreSQL/pgvector health, index sizes, and collection counts."""
         return run_rag_status(app_ctx, collection=collection)
 
-    @mcp.tool()
+    @mcp.tool(annotations=_INGEST_ANNOTATIONS)
     def rag_ingest(
         collection: str | None = None,
         dry_run: bool = False,
@@ -128,7 +141,7 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
         """Incrementally sync a pre-configured collection using SHA-256 hashing."""
         return run_rag_ingest(app_ctx, collection=collection, dry_run=dry_run)
 
-    @mcp.tool()
+    @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
     def rag_explain(
         query: str,
         collection: str | None = None,
