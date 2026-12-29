@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.fastembed_cache/
+.coverage
+.env
+collections.toml
+dist/
+build/
+*.egg-info/
+data/corpus_chunks.jsonl
+.codegraph/
+.idea/
+.openidea/

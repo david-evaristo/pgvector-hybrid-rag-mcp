@@ -1,0 +1,105 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pgvector-hybrid-rag-mcp"
+version = "0.1.0"
+description = "Persistent, incremental, multilingual (PT-BR/EN) hybrid RAG MCP server and CLI backed by PostgreSQL + pgvector (HNSW), tsvector/unaccent + pg_trgm, RRF fusion, and lazy CPU ONNX cross-encoder reranking."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "David Evaristo" }]
+keywords = [
+    "mcp",
+    "rag",
+    "pgvector",
+    "hnsw",
+    "hybrid-search",
+    "rrf",
+    "reranking",
+    "fastmcp",
+    "postgresql",
+    "obsidian",
+    "onnx",
+    "model-context-protocol",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastmcp>=2.0",
+    "psycopg[binary]>=3.2",
+    "pgvector>=0.4",
+    "fastembed>=0.7",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
+Repository = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
+Issues = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp/issues"
+
+[project.optional-dependencies]
+benchmark = [
+    "llama-index-core>=0.14",
+    "llama-index-vector-stores-postgres>=0.9",
+    "psycopg2-binary>=2.9",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5.0",
+    "ruff>=0.9",
+    "mypy>=1.14",
+]
+
+[project.scripts]
+pgvector-hybrid-rag-mcp = "pgvector_hybrid_rag_mcp.server:main"
+pgvector-rag = "pgvector_hybrid_rag_mcp.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pgvector_hybrid_rag_mcp"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/pgvector_hybrid_rag_mcp",
+    "tests",
+    "corpus",
+    "data/golden_queries.jsonl",
+    "scripts",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: tests that require a live PostgreSQL + pgvector container"]
+addopts = "-ra -m 'not integration'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true
