@@ -287,9 +287,9 @@ See [`results/BENCHMARK.md`](results/BENCHMARK.md) for category breakdowns, inde
 
 ---
 
-## 🧩 Official Agent Skill
+## 🧩 Official Agent Skill (Agensi.io)
 
-A companion `agentskills.io` skill (`pgvector-hybrid-rag-mcp-skill`) covering ingestion tuning, `EXPLAIN` diagnostics, client config generation, and PT-BR/EN retrieval playbooks is planned as a separate package.
+A companion **[pgvector Hybrid RAG MCP: HNSW Search, RRF & EXPLAIN](https://www.agensi.io/r/DAVIDEVARISTO?to=/skills/pgvector-hybrid-rag-mcp-hnsw-search-rrf-explain)** Agent Skill (`v1.1.0`, Free) is available on Agensi.io. It pairs with `pgvector-hybrid-rag-mcp` by adding step-by-step hybrid/multi-collection search workflows, `pgvector-rag db` container playbooks, `EXPLAIN (ANALYZE, BUFFERS)` tuning guides, read-only pre-flight checks, and client configuration generators (with optional `--pdf`).
 
 ---
 
