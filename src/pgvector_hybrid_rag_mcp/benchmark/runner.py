@@ -260,6 +260,7 @@ def run_benchmark(*, skip_llamaindex: bool = False) -> dict[str, Any]:
                 content=ch.content,
                 search_text=ch.search_text,
                 embedding=emb,
+                header_text=ch.header_text,
             )
             for ch, emb in pairs
         ]

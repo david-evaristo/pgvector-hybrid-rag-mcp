@@ -131,7 +131,84 @@ def test_incremental_sync_filters_accent_folding_and_explain(tmp_path: Path):
                 rebuild=False,
             )
 
-        # 8. Update + Delete cascade
+        # 8. Multi-collection search, setweight A/B ranking, split identifiers, nested exclude
+        code_dir = tmp_path / "code_col"
+        code_dir.mkdir(parents=True)
+        (code_dir / "helper.py").write_text(
+            "def resolveWithinRoot(credit_card_account_id):\n"
+            "    return credit_card_account_id\n",
+            encoding="utf-8",
+        )
+        cfg_code = CollectionConfig(
+            name="itest_code",
+            path=code_dir,
+            fts_config="portuguese",
+            include_extensions=[".py"],
+            exclude_globs=[],
+        )
+        code_sync = sync_collection(conn, cfg_code, lambda: embedder, rebuild=True)
+        assert code_sync.added == 1
+
+        # Split identifier matches directly via FTS GIN
+        id_lex = search_lexical(
+            conn,
+            "credit card account",
+            SearchFilters(collection="itest_code"),
+            fts_config="portuguese",
+        )
+        assert len(id_lex.hits) == 1
+        assert id_lex.hits[0].collection == "itest_code"
+
+        camel_lex = search_lexical(
+            conn,
+            "resolve within root",
+            SearchFilters(collection="itest_code"),
+            fts_config="portuguese",
+        )
+        assert len(camel_lex.hits) == 1
+        assert camel_lex.hits[0].rel_path == "helper.py"
+
+        # Multi-collection search returns hits from both collections
+        multi = search_hybrid_rrf(
+            conn,
+            query="configuração resolve",
+            query_embedding=embedder.embed_query("configuração"),
+            filters=SearchFilters(collections=["itest_vault", "itest_code"]),
+            fts_config="portuguese",
+            top_k=5,
+        )
+        assert {h.collection for h in multi.hits} == {"itest_vault", "itest_code"}
+
+        # setweight A/B: title/heading match outranks body-only match
+        sub_dir = vault / "01-Projects" / "sub"
+        sub_dir.mkdir(parents=True)
+        (vault / "01-Projects" / "title-hit.md").write_text(
+            "---\ntitle: Orquestração Zeta\n---\n# Orquestração Zeta\nTexto simples.\n",
+            encoding="utf-8",
+        )
+        (sub_dir / "body-hit.md").write_text(
+            "---\ntitle: Outro Assunto\n---\n# Outro\nMenciona zeta apenas no corpo.\n",
+            encoding="utf-8",
+        )
+        sync_collection(conn, cfg, lambda: embedder)
+        weighted = search_lexical(
+            conn,
+            "zeta",
+            SearchFilters(collection="itest_vault"),
+            fts_config="portuguese",
+        )
+        assert weighted.hits[0].rel_path == "01-Projects/title-hit.md"
+
+        # Nested exclude_folders removes 01-Projects/sub/*
+        nested_excl = search_lexical(
+            conn,
+            "zeta",
+            SearchFilters(collection="itest_vault", exclude_folders=["01-Projects/sub"]),
+            fts_config="portuguese",
+        )
+        assert all("01-Projects/sub" not in h.rel_path for h in nested_excl.hits)
+
+        # 9. Update + Delete cascade
         doc_a.write_text(
             "---\ntitle: Configuração PostgreSQL\ntags: [postgres, mcp]\n---\n"
             "# Banco\nAgente MCP consultando PostgreSQL HNSW.\n",

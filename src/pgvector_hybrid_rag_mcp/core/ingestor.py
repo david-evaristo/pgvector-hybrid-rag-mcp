@@ -1,4 +1,4 @@
-"""Incremental SHA-256 Markdown collection scanner and resumable batch ingestor."""
+"""Incremental SHA-256 multi-format collection scanner and resumable batch ingestor."""
 
 from __future__ import annotations
 
@@ -13,7 +13,13 @@ from typing import Protocol
 import psycopg
 
 from pgvector_hybrid_rag_mcp.config import CollectionConfig
-from pgvector_hybrid_rag_mcp.core.chunker import ParsedDocument, chunk_markdown
+from pgvector_hybrid_rag_mcp.core.chunker import ParsedDocument
+from pgvector_hybrid_rag_mcp.core.extractors import (
+    PDF_EXTENSIONS,
+    SUPPORTED_EXTENSIONS,
+    extract_document,
+    is_binary_bytes,
+)
 from pgvector_hybrid_rag_mcp.db.repository import (
     PreparedChunk,
     PreparedDocument,
@@ -111,6 +117,8 @@ def plan_sync(
     skipped_oversized = 0
     skipped_sensitive = 0
 
+    allowed_exts = set(collection_cfg.include_extensions)
+
     for dirpath, dirnames, filenames in os.walk(root):
         dir_rel = Path(dirpath).relative_to(root).as_posix()
         # Prune excluded directories early so we avoid traversing .obsidian/.git/.trash trees.
@@ -124,7 +132,8 @@ def plan_sync(
         dirnames[:] = kept_dirs
 
         for filename in sorted(filenames):
-            if not filename.lower().endswith(".md"):
+            ext = Path(filename).suffix.lower()
+            if ext not in allowed_exts:
                 continue
             rel_path = filename if dir_rel == "." else f"{dir_rel}/{filename}"
             if should_exclude(rel_path, collection_cfg.exclude_globs):
@@ -140,6 +149,8 @@ def plan_sync(
                 continue
             if not abs_path.is_file():
                 continue
+            if ext not in SUPPORTED_EXTENSIONS:
+                continue
 
             stat = abs_path.stat()
             if stat.st_size > collection_cfg.max_file_bytes:
@@ -147,6 +158,8 @@ def plan_sync(
                 continue
 
             raw = abs_path.read_bytes()
+            if ext not in PDF_EXTENSIONS and is_binary_bytes(raw, sample_size=len(raw)):
+                continue
             sha = _sha256_bytes(raw)
             seen_rel_paths.add(rel_path)
 
@@ -261,16 +274,16 @@ def sync_collection(
         texts_to_embed: list[str] = []
 
         for cand in file_batch:
-            text = cand.abs_path.read_text(encoding="utf-8", errors="replace")
-            parsed = chunk_markdown(
-                text=text,
-                doc_id=cand.abs_path.stem,
-                source=cand.rel_path,
-                chunk_id_prefix=f"{collection_cfg.name}::{cand.rel_path}",
+            parsed = extract_document(
+                cand.abs_path,
+                cand.rel_path,
+                collection_cfg.name,
             )
+            if parsed is None:
+                continue
             parsed_docs.append((cand, parsed))
             for ch in parsed.chunks:
-                texts_to_embed.append(f"{ch.heading_path}\n\n{ch.content}")
+                texts_to_embed.append(ch.index_text or f"{ch.heading_path}\n\n{ch.content}")
 
         embeddings = embedder.embed_texts(texts_to_embed, batch_size=32) if texts_to_embed else []
         emb_cursor = 0
@@ -288,6 +301,7 @@ def sync_collection(
                         content=ch.content,
                         search_text=ch.search_text,
                         embedding=embeddings[emb_cursor],
+                        header_text=ch.header_text,
                     )
                 )
                 emb_cursor += 1

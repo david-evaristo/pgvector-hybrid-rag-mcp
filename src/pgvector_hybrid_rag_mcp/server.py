@@ -25,23 +25,26 @@ from pgvector_hybrid_rag_mcp.tools import (
 )
 
 _PACKAGE_NAME = "pgvector-hybrid-rag-mcp"
-_FALLBACK_VERSION = "0.1.1"
+_FALLBACK_VERSION = "0.2.0"
 _WEBSITE_URL = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
 _ICON_URL = (
     "https://raw.githubusercontent.com/david-evaristo/"
     "pgvector-hybrid-rag-mcp/main/docs/assets/logo-96.png"
 )
 _SERVER_INSTRUCTIONS = (
-    "Persistent, incremental, multilingual (PT-BR/EN) hybrid RAG server backed by "
-    "PostgreSQL + pgvector (HNSW), tsvector/unaccent + pg_trgm, RRF (k=60), and optional "
-    "CPU ONNX cross-encoder reranking. Use rag_list_collections to discover configured "
-    "collections, rag_status to verify database health and index sizes, rag_search to run "
-    "hybrid/vector/lexical retrieval with optional folder/tag/frontmatter filters and rerank, "
-    "rag_get_document to safely read full Markdown notes returned by search, rag_ingest to "
-    "incrementally sync pre-configured collections (supports dry_run), and rag_explain to "
-    "inspect rollback-safe EXPLAIN (ANALYZE, BUFFERS) plans. If PostgreSQL is unreachable, "
-    "ask the user to start the container via './scripts/pgvector-db.sh start' and verify "
-    "RAG_PGHOST / RAG_PGPORT settings."
+    "Persistent, incremental, multilingual (PT-BR/EN) multi-format hybrid RAG server backed by "
+    "PostgreSQL + pgvector (HNSW), weighted tsvector/unaccent (A/B + identifier splitting) + "
+    "pg_trgm, RRF (k=60), and optional CPU ONNX cross-encoder reranking. Indexes Markdown, "
+    "configs/text, SQL, PDF (optional [pdf] extra), and source code based on per-collection "
+    "include_extensions. Use rag_list_collections to discover configured collections, "
+    "rag_status to verify database health and index sizes, rag_search to run "
+    "hybrid/vector/lexical retrieval across one, several (collections=[...]), or all "
+    "(collection='all') collections with optional folder/tag/frontmatter filters and rerank, "
+    "rag_get_document to safely read documents returned by search, rag_ingest to "
+    "incrementally sync one or all (collection='all') pre-configured collections (supports "
+    "dry_run), and rag_explain to inspect rollback-safe EXPLAIN (ANALYZE, BUFFERS) plans. "
+    "If PostgreSQL is unreachable, ask the user to start the container via "
+    "'pgvector-rag db up' and verify RAG_PGHOST / RAG_PGPORT settings."
 )
 
 
@@ -85,6 +88,7 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
     def rag_search(
         query: str,
         collection: str | None = None,
+        collections: list[str] | None = None,
         mode: Literal["hybrid", "vector", "lexical"] = "hybrid",
         top_k: int = 5,
         rerank: bool = False,
@@ -94,11 +98,12 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
         frontmatter: dict[str, Any] | None = None,
         ef_search: int = 40,
     ) -> dict[str, object]:
-        """Search indexed Markdown collections with hybrid RRF, pgvector HNSW, or FTS+trigram."""
+        """Search one, multiple, or all ('all') collections with RRF, HNSW, or FTS+trigram."""
         return run_rag_search(
             app_ctx,
             query=query,
             collection=collection,
+            collections=collections,
             mode=mode,
             top_k=top_k,
             rerank=rerank,
@@ -115,7 +120,7 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
         collection: str | None = None,
         max_chars: int = 12_000,
     ) -> dict[str, object]:
-        """Read a full Markdown document safely within a configured collection root."""
+        """Read a document (Markdown, config/text, code, or PDF) safely within a collection."""
         return run_rag_get_document(
             app_ctx,
             rel_path=rel_path,
@@ -138,7 +143,7 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
         collection: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, object]:
-        """Incrementally sync a pre-configured collection using SHA-256 hashing."""
+        """Incrementally sync one or all ('all') pre-configured collections using SHA-256."""
         return run_rag_ingest(app_ctx, collection=collection, dry_run=dry_run)
 
     @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)

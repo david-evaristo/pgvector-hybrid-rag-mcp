@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 
 from pgvector_hybrid_rag_mcp.config import ALLOWED_FTS_CONFIGS
+from pgvector_hybrid_rag_mcp.core.chunker import _split_identifiers
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class PreparedChunk:
     content: str
     search_text: str
     embedding: list[float]
+    header_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,10 @@ def upsert_document_batch(
                     VALUES (
                         %s, %s, %s, %s, %s,
                         %s, %s, %s, %s,
-                        %s, %s, to_tsvector(%s::regconfig, unaccent(%s)), %s
+                        %s, %s,
+                        setweight(to_tsvector(%s::regconfig, unaccent(%s)), 'A')
+                        || setweight(to_tsvector(%s::regconfig, unaccent(%s)), 'B'),
+                        %s
                     );
                     """,
                     [
@@ -129,7 +134,9 @@ def upsert_document_batch(
                             ch.content,
                             ch.search_text,
                             fts_config,
-                            f"{ch.heading_path} {ch.content}",
+                            _split_identifiers(ch.header_text or ch.heading_path),
+                            fts_config,
+                            _split_identifiers(ch.content),
                             ch.embedding,
                         )
                         for ch in doc.chunks

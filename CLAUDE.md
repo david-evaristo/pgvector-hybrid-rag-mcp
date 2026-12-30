@@ -5,13 +5,14 @@ This file provides guidance to coding agents working in `pgvector-hybrid-rag-mcp
 ## Commands
 
 ```bash
-# Setup (core + dev + optional LlamaIndex benchmark comparison)
-uv sync --extra dev --extra benchmark
+# Setup (core + dev + optional PDF & LlamaIndex benchmark comparison)
+uv sync --extra dev --extra pdf --extra benchmark
 
-# Persistent PostgreSQL + pgvector container (port 5434, named volume)
-./scripts/pgvector-db.sh start
-./scripts/pgvector-db.sh status
-./scripts/pgvector-db.sh stop
+# Persistent PostgreSQL + pgvector container (port 5434, named volume, Podman/Docker)
+uv run pgvector-rag db up
+uv run pgvector-rag db status
+uv run pgvector-rag db psql -- -c "\dt"
+uv run pgvector-rag db down
 
 # CLI operations
 uv run pgvector-rag collections
@@ -33,10 +34,10 @@ uv run pytest -v
 uv run pytest --cov=pgvector_hybrid_rag_mcp
 
 # Integration tests + 5-stage benchmark (ephemeral --rm DB on port 5433)
-./scripts/pgvector-db.sh bench-start
+uv run pgvector-rag db up --bench
 RAG_PGPORT=5433 uv run pytest -m integration -v
 RAG_PGPORT=5433 uv run pgvector-rag bench
-./scripts/pgvector-db.sh bench-stop
+uv run pgvector-rag db down --bench
 
 # Build & isolated uvx smoke test
 uv build
@@ -51,7 +52,7 @@ uvx --from . pgvector-rag --help
 | File | Purpose |
 |---|---|
 | `src/pgvector_hybrid_rag_mcp/server.py` | FastMCP server (`pgvector-hybrid-rag-mcp`) — `stdio` (default) and `streamable-http` with `GET /health` |
-| `src/pgvector_hybrid_rag_mcp/cli.py` | CLI (`pgvector-rag`) — `ingest`, `search`, `status`, `collections`, `explain`, `bench` |
+| `src/pgvector_hybrid_rag_mcp/cli.py` | CLI (`pgvector-rag`) — `db` (`up`/`down`/`status`/`psql`), `ingest`, `search`, `status`, `collections`, `explain`, `bench` |
 
 ### Layer Overview
 
@@ -65,7 +66,9 @@ FastMCP tools (server.py / tools.py)  &  CLI (cli.py)
 - **`config.py`** — `Settings(BaseSettings)` (`RAG_*` env vars) and `load_collections()` reading `~/.config/pgvector-hybrid-rag-mcp/collections.toml` (outside Git).
 - **`security.py`** — Fail-closed path containment (`resolve_within_root`), recursive directory glob exclusion (`should_exclude`), and secret filename blocking (`is_sensitive_path`).
 - **`db/schema.py`** — Idempotent DDL for `collections`, `documents`, `chunks` + `GIN(tsv)`, `GIN(search_text gin_trgm_ops)`, `HNSW(embedding vector_cosine_ops)`, `GIN(tags)`, `GIN(frontmatter jsonb_path_ops)`. Rejects model/dim/FTS mismatch without `--rebuild`.
-- **`core/chunker.py`** — Tolerant YAML frontmatter parser, hierarchical `heading_path` (`H1 > H2 > H3`), duplicate heading disambiguation (`seen_slugs`), sliding-window overlap, and Unicode accent folding.
+- **`core/extractors.py`** — Fail-closed multi-format document extraction (Markdown, plaintext/configs, source code, optional lazy `pypdf` PDFs) and bounded binary-safe `read_document_text()`.
+- **`core/chunker.py`** — Tolerant YAML frontmatter parser, hierarchical `heading_path` (`H1 > H2 > H3 > H4`), duplicate heading disambiguation (`seen_slugs`), sliding-window overlap, and Unicode accent folding.
+- **`db/container.py`** — CLI-only Podman/Docker container lifecycle (`up`/`down`/`status`/`psql`, ephemeral `--bench` mode, `POSTGRES_PASSWORD` passed via `env`, never exposed as an MCP tool).
 - **`core/embeddings.py`** — Lazy `ModelRegistry` wrapping `fastembed` ONNX (`paraphrase-multilingual-MiniLM-L12-v2` + `bge-reranker-v2-m3-int8`); MCP startup loads zero models.
 - **`core/ingestor.py`** — Incremental SHA-256 diff planner and resumable batch ingestor (`--batch-size 24`).
 - **`core/retrieval.py`** — GIN-indexed FTS first with automatic `pg_trgm` fallback when `hits < limit`, `pgvector HNSW` search (optional `hnsw.iterative_scan`), deterministic `RRF (k=60)`, optional cross-encoder reranking, and rollback-safe `EXPLAIN (ANALYZE, BUFFERS)`.
@@ -80,6 +83,12 @@ FastMCP tools (server.py / tools.py)  &  CLI (cli.py)
 | `RAG_PGDATABASE` | `rag_mcp` | Database name |
 | `RAG_PGUSER` | `rag_mcp` | Database user |
 | `RAG_PGPASSWORD` | `rag_mcp_local_only` | Database password |
+| `RAG_PGIMAGE` | `docker.io/pgvector/pgvector:pg17` | PostgreSQL + `pgvector` container image |
+| `RAG_PGCONTAINER` | `pgvector-hybrid-rag-db` | Persistent container name |
+| `RAG_PGVOLUME` | `pgvector-hybrid-rag-data` | Persistent data volume name |
+| `RAG_BENCH_CONTAINER` | `pgvector-hybrid-rag-bench` | Ephemeral benchmark container name |
+| `RAG_BENCH_PORT` | `5433` | Ephemeral benchmark port |
+| `RAG_CONTAINER_RUNTIME` | *(auto: podman → docker)* | Explicit container runtime (`podman` or `docker`) |
 | `RAG_EMBED_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | ONNX embedding model (384d) |
 | `RAG_RERANK_MODEL` | `BAAI/bge-reranker-v2-m3-int8` | Optional lazy ONNX reranker |
 | `RAG_CACHE_DIR` | `~/.cache/pgvector-hybrid-rag-mcp/fastembed` | Local ONNX model cache |

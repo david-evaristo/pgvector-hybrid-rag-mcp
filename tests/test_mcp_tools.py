@@ -2,12 +2,18 @@ from pathlib import Path
 
 import pytest
 
-from pgvector_hybrid_rag_mcp.config import Settings
+from pgvector_hybrid_rag_mcp.config import (
+    CollectionConfig,
+    Settings,
+    resolve_collection_names,
+)
+from pgvector_hybrid_rag_mcp.core.retrieval import SearchFilters, SearchResult, _build_filter_clause
 from pgvector_hybrid_rag_mcp.server import create_server
 from pgvector_hybrid_rag_mcp.tools import (
     AppContext,
     run_rag_get_document,
     run_rag_ingest,
+    run_rag_list_collections,
     run_rag_search,
 )
 
@@ -120,3 +126,170 @@ def test_rag_search_validates_inputs(tmp_path: Path):
         run_rag_search(ctx, query="   ")
     with pytest.raises(ValueError, match="top_k"):
         run_rag_search(ctx, query="teste", top_k=100)
+
+
+def test_resolve_collection_names_handles_all_and_list(tmp_path: Path):
+    cols = {
+        "beta": CollectionConfig(name="beta", path=tmp_path),
+        "alpha": CollectionConfig(name="alpha", path=tmp_path),
+    }
+    assert resolve_collection_names("all", None, cols, "beta") == ["alpha", "beta"]
+    assert resolve_collection_names("*", None, cols, "beta") == ["alpha", "beta"]
+    assert resolve_collection_names(None, ["beta", "alpha", "beta"], cols, "beta") == [
+        "beta",
+        "alpha",
+    ]
+    assert resolve_collection_names(None, ["all"], cols, "beta") == ["alpha", "beta"]
+    assert resolve_collection_names(None, None, cols, "beta") == ["beta"]
+
+
+def test_rag_get_document_reads_python_and_json(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "mod.py").write_text("def sample():\n    return 42\n", encoding="utf-8")
+    (vault / "cfg.json").write_text('{"ok": true}\n', encoding="utf-8")
+    settings = Settings(collections_file=_write_cfg(tmp_path, vault))
+    ctx = AppContext.from_settings(settings)
+
+    py_doc = run_rag_get_document(ctx, rel_path="mod.py")
+    assert py_doc["title"] == "mod"
+    assert "def sample()" in str(py_doc["content"])
+
+    json_doc = run_rag_get_document(ctx, rel_path="cfg.json")
+    assert '"ok": true' in str(json_doc["content"])
+
+
+def test_rag_ingest_all_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    v1 = tmp_path / "v1"
+    v2 = tmp_path / "v2"
+    v1.mkdir()
+    v2.mkdir()
+    (v1 / "a.md").write_text("# A", encoding="utf-8")
+    (v2 / "b.md").write_text("# B", encoding="utf-8")
+    cfg = tmp_path / "collections.toml"
+    cfg.write_text(
+        f'default_collection = "one"\n\n'
+        f'[collections.one]\npath = "{v1.as_posix()}"\n\n'
+        f'[collections.two]\npath = "{v2.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    settings = Settings(collections_file=cfg)
+    ctx = AppContext.from_settings(settings)
+
+    # Mock connect to avoid requiring live PostgreSQL in unit test
+    class _DummyCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, *args):
+            return None
+
+        def fetchone(self):
+            return (None,)
+
+    class _DummyConn:
+        def cursor(self):
+            return _DummyCursor()
+
+        def rollback(self):
+            return None
+
+        def close(self):
+            return None
+
+    import pgvector_hybrid_rag_mcp.tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "connect", lambda _s: _DummyConn())
+    report = run_rag_ingest(ctx, collection="all", dry_run=True)
+
+    assert report["collection"] == "all"
+    assert report["dry_run"] is True
+    totals = report["totals"]
+    assert isinstance(totals, dict)
+    assert totals["added"] == 2
+    assert len(report["collections"]) == 2  # type: ignore[arg-type]
+
+
+def test_build_filter_clause_uses_starts_with_and_ignores_root_slash():
+    filters = SearchFilters(
+        collection="demo",
+        folder="my_pkg/",
+        exclude_folders=["/", "  ", "a_b/sub/"],
+    )
+    where_sql, params = _build_filter_clause(filters)
+    assert "LIKE" not in where_sql
+    assert "starts_with(c.rel_path, %s)" in where_sql
+    assert "" not in params
+    assert params == ["demo", "my_pkg", "my_pkg/", "a_b/sub", "a_b/sub/"]
+
+
+def test_rag_search_subset_label_mixed_fts_and_list_extensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    v1 = tmp_path / "v1"
+    v2 = tmp_path / "v2"
+    v1.mkdir()
+    v2.mkdir()
+    cfg = tmp_path / "collections.toml"
+    cfg.write_text(
+        f'[collections.one]\n'
+        f'path = "{v1.as_posix()}"\n'
+        f'fts_config = "portuguese"\n'
+        f'include_extensions = [".md", ".py"]\n\n'
+        f'[collections.two]\n'
+        f'path = "{v2.as_posix()}"\n'
+        f'fts_config = "english"\n',
+        encoding="utf-8",
+    )
+    settings = Settings(collections_file=cfg)
+    ctx = AppContext.from_settings(settings)
+
+    import pgvector_hybrid_rag_mcp.tools as tools_mod
+
+    class _DummyCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, *args):
+            return None
+
+        def fetchone(self):
+            return (None,)
+
+    class _DummyConn:
+        def cursor(self):
+            return _DummyCursor()
+
+        def rollback(self):
+            return None
+
+        def close(self):
+            return None
+
+    captured: dict[str, object] = {}
+
+    def fake_lexical(_conn, _q, _filters, *, fts_config=None, limit=5):
+        captured["fts_config"] = fts_config
+        return SearchResult(mode="lexical", hits=[], sql_ms=1.0, rerank_ms=0.0)
+
+    monkeypatch.setattr(tools_mod, "connect", lambda _s: _DummyConn())
+    monkeypatch.setattr(tools_mod, "search_lexical", fake_lexical)
+
+    res_subset = run_rag_search(ctx, query="abc", collections=["one", "two"], mode="lexical")
+    assert res_subset["collection"] == "one,two"
+    assert res_subset["collections"] == ["one", "two"]
+    assert captured["fts_config"] == "portuguese"
+
+    res_all = run_rag_search(ctx, query="abc", collection="all", mode="lexical")
+    assert res_all["collection"] == "all"
+
+    listed = run_rag_list_collections(ctx)
+    items = {item["name"]: item for item in listed["collections"]}  # type: ignore[union-attr]
+    assert items["one"]["include_extensions"] == [".md", ".py"]
+    assert items["two"]["include_extensions"] == [".md"]

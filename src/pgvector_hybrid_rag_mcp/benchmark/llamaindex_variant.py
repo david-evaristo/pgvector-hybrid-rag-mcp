@@ -216,6 +216,7 @@ class LlamaIndexHybridPipeline:
                 tags=[],
                 score=float(n.score or 0.0),
                 content=str(n.node.get_content()),
+                collection="llamaindex",
             )
             for n in reranked
         ]

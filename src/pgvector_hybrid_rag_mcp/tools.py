@@ -9,9 +9,10 @@ from pgvector_hybrid_rag_mcp.config import (
     Settings,
     load_collections,
     resolve_collection_name,
+    resolve_collection_names,
 )
-from pgvector_hybrid_rag_mcp.core.chunker import parse_frontmatter
 from pgvector_hybrid_rag_mcp.core.embeddings import ModelRegistry
+from pgvector_hybrid_rag_mcp.core.extractors import read_document_text
 from pgvector_hybrid_rag_mcp.core.ingestor import sync_collection
 from pgvector_hybrid_rag_mcp.core.retrieval import (
     SearchFilters,
@@ -49,6 +50,7 @@ def run_rag_search(
     ctx: AppContext,
     query: str,
     collection: str | None = None,
+    collections: list[str] | None = None,
     mode: Literal["hybrid", "vector", "lexical"] = "hybrid",
     top_k: int = 5,
     rerank: bool = False,
@@ -65,13 +67,26 @@ def run_rag_search(
     if ef_search < 1 or ef_search > 1000:
         raise ValueError("ef_search must be between 1 and 1000")
 
-    collections, default_name = load_collections(ctx.settings)
-    col_name = resolve_collection_name(collection, collections, default_name)
-    col_cfg = collections.get(col_name)
-    fts_config = col_cfg.fts_config if col_cfg else None
+    configured, default_name = load_collections(ctx.settings)
+    is_wildcard = (
+        collection is not None and collection.strip().lower() in {"all", "*"}
+    ) or bool(
+        collections and any(item.strip().lower() in {"all", "*"} for item in collections)
+    )
+    col_names = resolve_collection_names(collection, collections, configured, default_name)
+    fts_configs = {
+        configured[name].fts_config for name in col_names if name in configured
+    }
+    if len(fts_configs) == 1:
+        fts_config: str | None = next(iter(fts_configs))
+    elif len(fts_configs) > 1:
+        fts_config = "portuguese"
+    else:
+        fts_config = None
 
     filters = SearchFilters(
-        collection=col_name,
+        collection=col_names[0] if len(col_names) == 1 else None,
+        collections=col_names if len(col_names) > 1 else None,
         folder=folder,
         exclude_folders=exclude_folders,
         tags=tags,
@@ -118,7 +133,13 @@ def run_rag_search(
         conn.close()
 
     payload = result.to_dict()
-    payload["collection"] = col_name
+    if len(col_names) == 1:
+        payload["collection"] = col_names[0]
+    elif is_wildcard:
+        payload["collection"] = "all"
+    else:
+        payload["collection"] = ",".join(col_names)
+    payload["collections"] = col_names
     payload["reranked"] = bool(mode == "hybrid" and rerank)
     return payload
 
@@ -142,9 +163,9 @@ def run_rag_get_document(
     if not target.is_file():
         raise FileNotFoundError(f"Document not found in {col_name!r}: {rel_path}")
 
-    raw = target.read_text(encoding="utf-8", errors="replace")
-    frontmatter, body = parse_frontmatter(raw, source=rel_path)
-    title = str(frontmatter.get("title") or target.stem)
+    title, frontmatter, body = read_document_text(
+        target, rel_path, max_file_bytes=col_cfg.max_file_bytes
+    )
     truncated = len(body) > max_chars
     return {
         "collection": col_name,
@@ -188,6 +209,7 @@ def run_rag_list_collections(ctx: AppContext) -> dict[str, object]:
                 "is_default": name == default_name,
                 "configured": cfg is not None,
                 "fts_config": cfg.fts_config if cfg else (stat_row or {}).get("fts_config"),
+                "include_extensions": list(cfg.include_extensions) if cfg else None,
                 "indexed": stat_row is not None,
                 "doc_count": (stat_row or {}).get("doc_count", 0),
                 "chunk_count": (stat_row or {}).get("chunk_count", 0),
@@ -246,6 +268,53 @@ def run_rag_ingest(
     rebuild: bool = False,
 ) -> dict[str, object]:
     collections, default_name = load_collections(ctx.settings)
+    if collection and collection.strip().lower() in {"all", "*"}:
+        if not collections:
+            raise ValueError("No collections are configured (fail-closed).")
+        reports: list[dict[str, object]] = []
+        totals = {
+            "added": 0,
+            "updated": 0,
+            "unchanged": 0,
+            "deleted": 0,
+            "chunks_written": 0,
+            "skipped_excluded": 0,
+            "skipped_oversized": 0,
+            "skipped_sensitive": 0,
+            "elapsed_ms": 0.0,
+        }
+        conn = connect(ctx.settings)
+        try:
+            for name in sorted(collections):
+                report = sync_collection(
+                    conn=conn,
+                    collection_cfg=collections[name],
+                    embedder_factory=ctx.models.get_embedder,
+                    batch_size=ctx.settings.batch_size,
+                    dry_run=dry_run,
+                    rebuild=rebuild,
+                )
+                reports.append(report.to_dict())
+                totals["added"] += report.added
+                totals["updated"] += report.updated
+                totals["unchanged"] += report.unchanged
+                totals["deleted"] += report.deleted
+                totals["chunks_written"] += report.chunks_written
+                totals["skipped_excluded"] += report.skipped_excluded
+                totals["skipped_oversized"] += report.skipped_oversized
+                totals["skipped_sensitive"] += report.skipped_sensitive
+                totals["elapsed_ms"] += report.elapsed_ms
+        finally:
+            conn.close()
+        totals["elapsed_ms"] = round(totals["elapsed_ms"], 2)
+        return {
+            "collection": "all",
+            "dry_run": dry_run,
+            "rebuilt": rebuild,
+            "collections": reports,
+            "totals": totals,
+        }
+
     col_name = resolve_collection_name(collection, collections, default_name)
     col_cfg = collections.get(col_name)
     if col_cfg is None:

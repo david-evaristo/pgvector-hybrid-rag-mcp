@@ -22,7 +22,7 @@
 
 ## ⚡ Overview
 
-**pgvector-hybrid-rag-mcp** connects AI coding assistants and LLMs (such as **Claude Desktop**, **Claude Code**, **Cursor**, and **Antigravity**) to your local Markdown knowledge bases and documentation vaults using the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/).
+**pgvector-hybrid-rag-mcp** connects AI coding assistants and LLMs (such as **Claude Desktop**, **Claude Code**, **Cursor**, and **Antigravity**) to your local Markdown vaults, configuration files, PDFs, and active source-code repositories using the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/).
 
 Engineered to run comfortably on constrained laptops (**8 GB RAM / mechanical HDD / no CUDA**) with rootless **Podman** and **CPU ONNX (`fastembed`)**, it combines production-grade database retrieval patterns — persistent `HNSW` vector indexing, GIN full-text search with automatic `pg_trgm` fallback, deterministic Reciprocal Rank Fusion (`RRF`), optional INT8 cross-encoder reranking, and rollback-safe `EXPLAIN (ANALYZE, BUFFERS)` — with zero PyTorch and zero API keys required.
 
@@ -32,9 +32,11 @@ Engineered to run comfortably on constrained laptops (**8 GB RAM / mechanical HD
 
 - 🔄 **Persistent & Incremental Ingestion**: Tracks `sha256` per file, skips unchanged notes in under half a second on 2,000+ documents, cascades deletes automatically, and commits in resumable batches (`--batch-size 24`).
 - 🌍 **Multilingual PT-BR / EN Out of the Box**: Defaults to `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dims, CPU ONNX) paired with per-collection `fts_config` (`portuguese`, `english`, `simple`, `spanish`), `unaccent`, and accent-folded `pg_trgm`.
-- ⚡ **Sub-25 ms Hybrid Search at 31k+ Chunks**: Runs GIN-indexed `tsvector` FTS (`c.tsv @@ q.tsq`) with automatic `pg_trgm` fallback when `hits < limit`, fused deterministically with `pgvector` `HNSW` via `RRF (k=60)`.
+- ⚡ **Sub-25 ms Hybrid Search at 31k+ Chunks**: Runs weighted GIN-indexed `tsvector` FTS (`setweight A/B` + `snake_case`/`camelCase` identifier splitting) with automatic `pg_trgm` fallback when `hits < limit`, fused deterministically with `pgvector` `HNSW` via `RRF (k=60)`.
+- 📄 **Multi-Format & Code Aware (`v0.2.0`)**: Per-collection `include_extensions` supports Markdown (`H1–H4`, code-fence aware), plaintext/configs (`.toml`, `.yaml`, `.json`, `.sql`, `.sh`, `.csv`, `.tsv`, `.base`), optional PDF extraction (`[pdf]` extra via `pypdf`, zero OCR/PyTorch), and line-ranged symbol chunking for `.py`/`.ts`/`.tsx`/`.js`/`.jsx`/`.go`/`.rs`.
+- 🌐 **Multi-Collection Search & Sync**: Query one collection, an explicit list (`collections=[...]`), or every configured collection (`collection="all"`), and sync everything via `rag_ingest(collection="all")` or `pgvector-rag ingest --all`.
 - 🎯 **Optional Lazy Cross-Encoder Reranking**: `rerank=False` by default keeps startup instant and RAM low; `rerank=True` lazy-loads `BAAI/bge-reranker-v2-m3-int8` on demand.
-- 🗂️ **Obsidian & Metadata Aware**: Tolerant YAML frontmatter parsing, hierarchical `heading_path` (`H1 > H2 > H3`), duplicate heading disambiguation, and parameterized filters (`folder`, `exclude_folders`, `tags`, `frontmatter`).
+- 🗂️ **Obsidian & Metadata Aware**: Tolerant YAML frontmatter parsing, hierarchical `heading_path` (`H1 > H2 > H3 > H4`), duplicate heading disambiguation, and parameterized filters (`folder`, `exclude_folders`, `tags`, `frontmatter`).
 - 🔍 **Built-in DBA Observability**: `rag_explain` / `pgvector-rag explain` executes `EXPLAIN (ANALYZE, BUFFERS)` safely inside a rolled-back transaction.
 - 🌐 **Dual Transport & Health Route**: Supports `stdio` (default for `uvx`) and `streamable-http` with a built-in `GET /health` endpoint and logging routed strictly to `stderr`.
 
@@ -85,11 +87,11 @@ flowchart LR
 <details>
 <summary><b>🗄️ Start PostgreSQL + pgvector & Configure a Collection</b></summary>
 
-1. Start the persistent rootless Podman container (port `5434`, named volume `pgvector-hybrid-rag-data`):
+1. Start the persistent Podman/Docker container (port `5434`, named volume `pgvector-hybrid-rag-data`):
 
 ```bash
-./scripts/pgvector-db.sh start
-./scripts/pgvector-db.sh status
+uvx --from pgvector-hybrid-rag-mcp pgvector-rag db up
+uvx --from pgvector-hybrid-rag-mcp pgvector-rag db status
 ```
 
 2. Create `~/.config/pgvector-hybrid-rag-mcp/collections.toml` (kept outside Git):
@@ -196,19 +198,20 @@ curl http://127.0.0.1:8765/health
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `rag_search` | `query: str, collection?: str, mode="hybrid", top_k=5, rerank=False, folder?: str, exclude_folders?: list[str], tags?: list[str], frontmatter?: dict, ef_search=40` | Runs `hybrid` (`RRF k=60`), `vector` (`HNSW`), or `lexical` (`GIN FTS` + `pg_trgm` fallback) search with metadata filters and optional reranking. |
-| `rag_get_document` | `rel_path: str, collection?: str, max_chars=12000` | Safely reads a Markdown document inside its configured collection root with traversal/secret blocking and truncation. |
+| `rag_search` | `query: str, collection?: str, collections?: list[str], mode="hybrid", top_k=5, rerank=False, folder?: str, exclude_folders?: list[str], tags?: list[str], frontmatter?: dict, ef_search=40` | Runs `hybrid` (`RRF k=60`), `vector` (`HNSW`), or `lexical` (`weighted GIN FTS` + `pg_trgm` fallback) search across one, multiple, or all (`"all"`) collections. |
+| `rag_get_document` | `rel_path: str, collection?: str, max_chars=12000` | Safely reads a document (Markdown, config/text, code, or PDF) inside its configured collection root with traversal/secret blocking and truncation. |
 | `rag_list_collections` | — | Lists configured collections merged with live PostgreSQL document/chunk counts (zero ONNX loaded). |
 | `rag_status` | `collection?: str` | Reports PostgreSQL/`pgvector` health, relation sizes (`HNSW`, `GIN`), and collection stats. |
-| `rag_ingest` | `collection?: str, dry_run=False` | Incrementally syncs a pre-configured collection using SHA-256 hashing (fail-closed against arbitrary paths). |
+| `rag_ingest` | `collection?: str, dry_run=False` | Incrementally syncs one or all (`"all"`) pre-configured collections using SHA-256 hashing (fail-closed against arbitrary paths). |
 | `rag_explain` | `query: str, collection?: str, mode="vector", ef_search=40, force_index=False` | Runs rollback-safe `EXPLAIN (ANALYZE, BUFFERS)` for vector (`HNSW`) or lexical queries. |
 
 ### CLI (`pgvector-rag`)
 
 | Subcommand | Description |
 |---|---|
-| `pgvector-rag ingest [--collection NAME] [--dry-run] [--rebuild] [--batch-size N]` | Incremental SHA-256 sync with resumable batch commits |
-| `pgvector-rag search "<query>" [--mode hybrid\|vector\|lexical] [--rerank] [--folder F] [--tag T]` | Query collections from the terminal (`--json` supported) |
+| `pgvector-rag db {up,down,status,psql} [--bench] [--runtime podman\|docker] [--json]` | Manage the local PostgreSQL + `pgvector` container (`start`/`stop` aliases, ephemeral `--bench` DB on `5433`, interactive or piped `psql`) |
+| `pgvector-rag ingest [--collection NAME \| --all] [--dry-run] [--rebuild] [--batch-size N]` | Incremental SHA-256 sync with resumable batch commits across one or all collections |
+| `pgvector-rag search "<query>" [--collection NAME\|all] [--collections A,B] [--mode hybrid\|vector\|lexical] [--rerank] [--folder F] [--tag T]` | Query collections from the terminal (`--json` supported) |
 | `pgvector-rag collections [--json]` | List configured and indexed collections |
 | `pgvector-rag status [--collection NAME] [--json]` | Inspect DB health, `pgvector` version, and index sizes |
 | `pgvector-rag explain "<query>" [--mode vector\|lexical] [--ef-search N] [--force-index]` | Inspect live `EXPLAIN (ANALYZE, BUFFERS)` plan |
@@ -266,6 +269,12 @@ See [`results/BENCHMARK.md`](results/BENCHMARK.md) for category breakdowns, inde
 | | `RAG_PGDATABASE` | `rag_mcp` | Target database name |
 | | `RAG_PGUSER` | `rag_mcp` | Database user |
 | | `RAG_PGPASSWORD` | `rag_mcp_local_only` | Local database password (override for remote DBs) |
+| **Container CLI** | `RAG_PGIMAGE` | `docker.io/pgvector/pgvector:pg17` | PostgreSQL + `pgvector` container image |
+| | `RAG_PGCONTAINER` | `pgvector-hybrid-rag-db` | Persistent container name |
+| | `RAG_PGVOLUME` | `pgvector-hybrid-rag-data` | Persistent data volume name |
+| | `RAG_BENCH_CONTAINER` | `pgvector-hybrid-rag-bench` | Ephemeral benchmark container name |
+| | `RAG_BENCH_PORT` | `5433` | Ephemeral benchmark port |
+| | `RAG_CONTAINER_RUNTIME` | *(auto: podman → docker)* | Explicit container runtime (`podman` or `docker`) |
 | **Models (ONNX)** | `RAG_EMBED_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | `fastembed` embedding model (384d, PT-BR/EN) |
 | | `RAG_RERANK_MODEL` | `BAAI/bge-reranker-v2-m3-int8` | Lazy-loaded cross-encoder reranker (INT8) |
 | | `RAG_CACHE_DIR` | `~/.cache/pgvector-hybrid-rag-mcp/fastembed` | Local ONNX model cache directory |
@@ -307,10 +316,10 @@ uv run mypy src
 uv run bandit -r src
 
 # Integration tests + 5-stage benchmark (isolated ephemeral DB on port 5433)
-./scripts/pgvector-db.sh bench-start
+uv run pgvector-rag db up --bench
 RAG_PGPORT=5433 uv run pytest -m integration -v
 RAG_PGPORT=5433 uv run pgvector-rag bench
-./scripts/pgvector-db.sh bench-stop
+uv run pgvector-rag db down --bench
 
 # Build wheel/sdist and smoke-test isolated uvx execution
 uv build
@@ -323,8 +332,8 @@ uvx --from . pgvector-rag --help
 Releases follow [Semantic Versioning](https://semver.org/). Publishing a GitHub Release automatically tests, scans, builds, and publishes `pgvector-hybrid-rag-mcp` to PyPI via Trusted Publishing (`.github/workflows/publish.yml`):
 
 ```bash
-git tag -a v0.1.0 -m "v0.1.0"
-git push origin v0.1.0
+git tag -a v0.2.0 -m "v0.2.0"
+git push origin v0.2.0
 ```
 
 ---

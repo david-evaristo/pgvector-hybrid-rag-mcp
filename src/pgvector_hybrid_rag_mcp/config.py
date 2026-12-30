@@ -10,18 +10,23 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ALLOWED_FTS_CONFIGS: frozenset[str] = frozenset({"portuguese", "english", "simple", "spanish"})
+ALLOWED_CONTAINER_RUNTIMES: frozenset[str] = frozenset({"podman", "docker"})
 DEFAULT_EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DEFAULT_RERANK_MODEL = "BAAI/bge-reranker-v2-m3-int8"
 DEFAULT_EXCLUDES: list[str] = [".obsidian/**", ".trash/**", ".git/**", "07-Exports/**"]
+DEFAULT_INCLUDE_EXTENSIONS: list[str] = [".md"]
 
 
 class CollectionConfig(BaseModel):
-    """Configuration for one indexed Markdown collection."""
+    """Configuration for one indexed collection."""
 
     name: str = Field(..., min_length=1, max_length=100)
     path: Path
     fts_config: str = "portuguese"
     exclude_globs: list[str] = Field(default_factory=lambda: list(DEFAULT_EXCLUDES))
+    include_extensions: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_INCLUDE_EXTENSIONS)
+    )
     max_file_bytes: int = Field(default=524_288, ge=1024)
 
     @field_validator("fts_config")
@@ -31,6 +36,24 @@ class CollectionConfig(BaseModel):
         if normalized not in ALLOWED_FTS_CONFIGS:
             allowed = ", ".join(sorted(ALLOWED_FTS_CONFIGS))
             raise ValueError(f"Unsupported fts_config {value!r}; allowed: {allowed}")
+        return normalized
+
+    @field_validator("include_extensions")
+    @classmethod
+    def validate_include_extensions(cls, value: list[str]) -> list[str]:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            ext = raw.strip().lower()
+            if not ext:
+                continue
+            if not ext.startswith("."):
+                ext = f".{ext}"
+            if ext not in seen:
+                seen.add(ext)
+                normalized.append(ext)
+        if not normalized:
+            raise ValueError("include_extensions must contain at least one file extension")
         return normalized
 
     @field_validator("path")
@@ -54,6 +77,25 @@ class Settings(BaseSettings):
     pgdatabase: str = "rag_mcp"
     pguser: str = "rag_mcp"
     pgpassword: str = "rag_mcp_local_only"
+    pgimage: str = "docker.io/pgvector/pgvector:pg17"
+    pgcontainer: str = "pgvector-hybrid-rag-db"
+    pgvolume: str = "pgvector-hybrid-rag-data"
+    bench_container: str = "pgvector-hybrid-rag-bench"
+    bench_port: int = 5433
+    container_runtime: str | None = None
+
+    @field_validator("container_runtime")
+    @classmethod
+    def validate_container_runtime(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not normalized:
+            return None
+        if normalized not in ALLOWED_CONTAINER_RUNTIMES:
+            allowed = ", ".join(sorted(ALLOWED_CONTAINER_RUNTIMES))
+            raise ValueError(f"Unsupported container_runtime {value!r}; allowed: {allowed}")
+        return normalized
 
     embed_model: str = DEFAULT_EMBED_MODEL
     rerank_model: str = DEFAULT_RERANK_MODEL
@@ -99,6 +141,9 @@ def load_collections(settings: Settings) -> tuple[dict[str, CollectionConfig], s
                     path=Path(raw["path"]),
                     fts_config=raw.get("fts_config", "portuguese"),
                     exclude_globs=raw.get("exclude_globs", list(DEFAULT_EXCLUDES)),
+                    include_extensions=raw.get(
+                        "include_extensions", list(DEFAULT_INCLUDE_EXTENSIONS)
+                    ),
                     max_file_bytes=raw.get("max_file_bytes", 524_288),
                 )
 
@@ -136,3 +181,35 @@ def resolve_collection_name(
         f"Collection name is required (configured: {available}). "
         "Pass collection=... or set default_collection in collections.toml."
     )
+
+
+def resolve_collection_names(
+    requested: str | None,
+    collections_arg: list[str] | None,
+    collections: dict[str, CollectionConfig],
+    default_name: str | None,
+) -> list[str]:
+    """Resolve single, explicit list, or wildcard ('all' / '*') collection names."""
+    if collections_arg:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in collections_arg:
+            name = raw.strip()
+            if not name:
+                continue
+            if name.lower() in {"all", "*"}:
+                if not collections:
+                    raise ValueError("No collections are configured in collections.toml.")
+                return sorted(collections)
+            if name not in seen:
+                seen.add(name)
+                cleaned.append(name)
+        if cleaned:
+            return cleaned
+
+    if requested and requested.strip().lower() in {"all", "*"}:
+        if not collections:
+            raise ValueError("No collections are configured in collections.toml.")
+        return sorted(collections)
+
+    return [resolve_collection_name(requested, collections, default_name)]

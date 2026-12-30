@@ -22,11 +22,32 @@ from pgvector_hybrid_rag_mcp.db.repository import explain_query
 class SearchFilters(BaseModel):
     """Parameterized metadata filters applied across lexical, vector, and hybrid search."""
 
-    collection: str
+    collection: str | None = None
+    collections: list[str] | None = None
     folder: str | None = None
     exclude_folders: list[str] | None = None
     tags: list[str] | None = None
     frontmatter: dict[str, Any] | None = None
+
+    @property
+    def resolved_collections(self) -> list[str]:
+        if self.collections:
+            cleaned: list[str] = []
+            seen: set[str] = set()
+            for raw in self.collections:
+                name = raw.strip()
+                if name and name not in seen:
+                    seen.add(name)
+                    cleaned.append(name)
+            if cleaned:
+                return cleaned
+        if self.collection and self.collection.strip():
+            return [self.collection.strip()]
+        raise ValueError("At least one collection must be specified in SearchFilters")
+
+    @property
+    def is_multi_collection(self) -> bool:
+        return len(self.resolved_collections) > 1
 
     @property
     def has_secondary_filters(self) -> bool:
@@ -44,6 +65,7 @@ class SearchHit:
     tags: list[str]
     score: float
     content: str
+    collection: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -76,19 +98,32 @@ class SearchResult:
 
 
 def _build_filter_clause(filters: SearchFilters) -> tuple[str, list[object]]:
-    clauses: list[str] = ["c.collection = %s"]
-    params: list[object] = [filters.collection]
+    target_collections = filters.resolved_collections
+    clauses: list[str] = []
+    params: list[object] = []
+
+    if len(target_collections) == 1:
+        clauses.append("c.collection = %s")
+        params.append(target_collections[0])
+    else:
+        clauses.append("c.collection = ANY(%s::text[])")
+        params.append(target_collections)
 
     if filters.folder:
         folder = filters.folder.strip().strip("/")
-        clauses.append("(c.folder = %s OR c.rel_path LIKE %s)")
-        params.extend([folder, f"{folder}/%"])
+        if folder:
+            clauses.append("(c.folder = %s OR starts_with(c.rel_path, %s))")
+            params.extend([folder, f"{folder}/"])
 
     if filters.exclude_folders:
-        clean_excludes = [f.strip().strip("/") for f in filters.exclude_folders if f.strip()]
-        if clean_excludes:
-            clauses.append("NOT (c.folder = ANY(%s::text[]))")
-            params.append(clean_excludes)
+        clean_excludes = [
+            cleaned
+            for f in filters.exclude_folders
+            if (cleaned := f.strip().strip("/"))
+        ]
+        for excl in clean_excludes:
+            clauses.append("NOT (c.folder = %s OR starts_with(c.rel_path, %s))")
+            params.extend([excl, f"{excl}/"])
 
     if filters.tags:
         clean_tags = [t.strip().lstrip("#").lower() for t in filters.tags if t.strip()]
@@ -114,18 +149,24 @@ def _row_to_hit(row: tuple[Any, ...]) -> SearchHit:
         tags=[str(t) for t in (row[6] or [])],
         score=float(row[7]),
         content=str(row[8]),
+        collection=str(row[9]),
     )
 
 
-def _get_collection_fts_config(conn: psycopg.Connection, collection: str) -> str:
-    with conn.cursor() as cur:
-        cur.execute("SELECT fts_config FROM collections WHERE name = %s;", (collection,))
-        row = cur.fetchone()
-    conn.rollback()
-    if row is None:
+def _get_collection_fts_config(conn: psycopg.Connection, collections: list[str]) -> str:
+    if not collections:
         return "portuguese"
-    fts = str(row[0])
-    return fts if fts in ALLOWED_FTS_CONFIGS else "portuguese"
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT fts_config FROM collections WHERE name = ANY(%s::text[]);",
+            (collections,),
+        )
+        rows = cur.fetchall()
+    conn.rollback()
+    configs = {str(r[0]) for r in rows if r and str(r[0]) in ALLOWED_FTS_CONFIGS}
+    if len(configs) == 1:
+        return next(iter(configs))
+    return "portuguese"
 
 
 def search_lexical(
@@ -138,7 +179,7 @@ def search_lexical(
     trgm_floor: float = 0.12,
 ) -> SearchResult:
     """GIN-indexed FTS search with automatic pg_trgm fallback when FTS hits < limit."""
-    cfg = fts_config or _get_collection_fts_config(conn, filters.collection)
+    cfg = fts_config or _get_collection_fts_config(conn, filters.resolved_collections)
     if cfg not in ALLOWED_FTS_CONFIGS:
         raise ValueError(f"Unsupported fts_config: {cfg!r}")
     folded_query = fold_accents(query)
@@ -152,7 +193,7 @@ def search_lexical(
         SELECT
             c.chunk_id, c.rel_path, d.title, c.folder, c.section, c.heading_path, d.tags,
             COALESCE(ts_rank_cd(c.tsv, q.tsq), 0.0) * 2.0 AS combined_score,
-            c.content
+            c.content, c.collection
         FROM chunks c
         JOIN documents d ON d.id = c.document_id
         CROSS JOIN q
@@ -182,7 +223,7 @@ def search_lexical(
                 SELECT
                     c.chunk_id, c.rel_path, d.title, c.folder, c.section, c.heading_path, d.tags,
                     word_similarity(%s::text, c.search_text) AS combined_score,
-                    c.content
+                    c.content, c.collection
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
                 WHERE {where}
@@ -212,14 +253,16 @@ def search_vector(
     ef_search: int = 40,
 ) -> SearchResult:
     where_sql, filter_params = _build_filter_clause(filters)
-    use_iterative = filters.has_secondary_filters and supports_hnsw_iterative_scan(conn)
+    use_iterative = (
+        filters.has_secondary_filters or filters.is_multi_collection
+    ) and supports_hnsw_iterative_scan(conn)
 
     sql = pg_sql.SQL(
         """
         SELECT
             c.chunk_id, c.rel_path, d.title, c.folder, c.section, c.heading_path, d.tags,
             1.0 - (c.embedding <=> %s::vector) AS cosine_sim,
-            c.content
+            c.content, c.collection
         FROM chunks c
         JOIN documents d ON d.id = c.document_id
         WHERE {where}
@@ -276,6 +319,7 @@ def search_hybrid_rrf(
             tags=hit_map[cid].tags,
             score=score,
             content=hit_map[cid].content,
+            collection=hit_map[cid].collection,
         )
         for cid, score in fused
     ]
@@ -325,6 +369,7 @@ def search_hybrid_rerank(
             tags=hit_map[cid].tags,
             score=score,
             content=hit_map[cid].content,
+            collection=hit_map[cid].collection,
         )
         for cid, score in reranked
     ]
@@ -370,7 +415,7 @@ def explain_search(
         params: tuple[object, ...] = (query_embedding, *filter_params, query_embedding, top_k)
         return explain_query(conn, sql.as_string(conn), params, setup_sql=setup_sql)
 
-    cfg = _get_collection_fts_config(conn, filters.collection)
+    cfg = _get_collection_fts_config(conn, filters.resolved_collections)
     folded_query = fold_accents(query)
     if force_index:
         setup_sql.append("SET LOCAL enable_seqscan = off;")

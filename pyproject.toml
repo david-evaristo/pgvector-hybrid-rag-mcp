@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pgvector-hybrid-rag-mcp"
-version = "0.1.1"
+version = "0.2.0"
 description = "Persistent, incremental, multilingual (PT-BR/EN) hybrid RAG MCP server and CLI backed by PostgreSQL + pgvector (HNSW), tsvector/unaccent + pg_trgm, RRF fusion, and lazy CPU ONNX cross-encoder reranking."
 readme = "README.md"
 license = "MIT"
@@ -52,6 +52,9 @@ Repository = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
 Issues = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp/issues"
 
 [project.optional-dependencies]
+pdf = [
+    "pypdf>=5.0",
+]
 benchmark = [
     "llama-index-core>=0.14",
     "llama-index-vector-stores-postgres>=0.9",
@@ -79,7 +82,6 @@ only-include = [
     "tests",
     "corpus",
     "data/golden_queries.jsonl",
-    "scripts",
     "README.md",
     "PRIVACY.md",
     "LICENSE",

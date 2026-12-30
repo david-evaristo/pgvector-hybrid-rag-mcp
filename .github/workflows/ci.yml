@@ -16,13 +16,17 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install dependencies
+      - name: Install dependencies (core + dev)
         run: uv sync --extra dev
+      - name: Unit tests without optional [pdf] extra
+        run: uv run --no-sync pytest -q
+      - name: Install dependencies (core + dev + pdf)
+        run: uv sync --extra dev --extra pdf
       - name: Lint (ruff)
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
       - name: Type check (mypy)
-        run: uv run mypy src
+        run: uv run --no-sync mypy src
       - name: Security scan (bandit)
-        run: uv run bandit -r src
-      - name: Unit tests (pytest)
-        run: uv run pytest -v
+        run: uv run --no-sync bandit -r src
+      - name: Unit tests with [pdf] extra
+        run: uv run --no-sync pytest -v
