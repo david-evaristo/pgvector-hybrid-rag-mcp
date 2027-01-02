@@ -215,31 +215,40 @@ curl http://127.0.0.1:8765/health
 | `pgvector-rag collections [--json]` | List configured and indexed collections |
 | `pgvector-rag status [--collection NAME] [--json]` | Inspect DB health, `pgvector` version, and index sizes |
 | `pgvector-rag explain "<query>" [--mode vector\|lexical] [--ef-search N] [--force-index]` | Inspect live `EXPLAIN (ANALYZE, BUFFERS)` plan |
-| `pgvector-rag bench [--skip-llamaindex]` | Run the 5-stage public comparative benchmark (`port 5433`) |
+| `pgvector-rag bench [--skip-llamaindex] [--allow-remote]` | Run the 5-stage public comparative benchmark (isolated to loopback `port 5433` by default; ignores remote `RAG_PGDSN`) |
 
 ---
 
 ## 📊 Benchmark & Scale Results
 
-### Public Reproducible Benchmark (72 chunks / 30 stratified queries)
+### Public Reproducible Benchmark (72 chunks / 30 stratified queries, `v0.2.2`)
 
 | Stage | Recall@5 | MRR@5 | nDCG@5 | SQL p50/p95 (ms) | Rerank p50/p95 (ms) | Total p50/p95 (ms) |
 |---|---|---|---|---|---|---|
-| 1. Lexical (`tsvector` + `unaccent` + `pg_trgm`) | 0.967 | 0.917 | 0.918 | 22.13 / 26.53 | 0.00 / 0.00 | 22.13 / 26.53 |
-| 2a. Vector HNSW (`ef_search=40`) | 0.983 | 0.950 | 0.948 | 3.40 / 3.60 | 0.00 / 0.00 | 3.40 / 3.60 |
-| 2b. Vector HNSW (`ef_search=100`) | 0.983 | 0.950 | 0.948 | 3.47 / 3.73 | 0.00 / 0.00 | 3.47 / 3.73 |
-| 3. Hybrid RRF (`k=60`, top-20) | 0.983 | **1.000** | 0.982 | 26.03 / 31.03 | 0.00 / 0.00 | 26.03 / 31.03 |
-| 4. Hybrid RRF + Cross-Encoder | **1.000** | **1.000** | **0.995** | 29.39 / 40.38 | 394.27 / 561.18 | 431.20 / 582.91 |
-| 5. LlamaIndex Hybrid + Cross-Encoder | **1.000** | 0.983 | 0.987 | 19.73 / 28.04 | 319.06 / 453.96 | 336.09 / 477.85 |
+| 1. Lexical (`tsvector` + `unaccent` + `pg_trgm`) | 0.967 | 0.900 | 0.906 | 28.94 / 43.85 | 0.00 / 0.00 | 28.94 / 43.85 |
+| 2a. Vector HNSW (`ef_search=40`) | 0.983 | 0.950 | 0.948 | 7.10 / 8.80 | 0.00 / 0.00 | 7.10 / 8.80 |
+| 2b. Vector HNSW (`ef_search=100`) | 0.983 | 0.950 | 0.948 | 6.36 / 9.07 | 0.00 / 0.00 | 6.36 / 9.07 |
+| 3. Hybrid RRF (`k=60`, top-20) | 0.983 | **1.000** | 0.982 | 35.80 / 64.42 | 0.00 / 0.00 | 35.80 / 64.42 |
+| 4. Hybrid RRF + Cross-Encoder | **1.000** | **1.000** | **0.995** | 39.13 / 59.70 | 609.61 / 965.39 | 646.76 / 1023.86 |
+| 5. LlamaIndex Hybrid + Cross-Encoder | **1.000** | 0.983 | 0.987 | 25.60 / 79.78 | 488.04 / 863.77 | 511.61 / 914.86 |
 
 See [`results/BENCHMARK.md`](results/BENCHMARK.md) for category breakdowns, index sizes, and raw `EXPLAIN (ANALYZE, BUFFERS)` plans.
 
-### Real-World Vault Scale (2,037 docs / 31,128 chunks, CPU-only, PostgreSQL 17 + `pgvector 1.0.0`)
+### Real-World Vault Scale
+
+**Local CPU Baseline (2,037 docs / 31,128 chunks, PostgreSQL 17 + `pgvector 1.0.0`, loopback)**
 
 - **Index footprint:** `idx_chunks_hnsw` `58 MB` | `idx_chunks_search_trgm` `45 MB` | `chunks` `44 MB` | `idx_chunks_tsv` `19 MB`
 - **Incremental no-op rescan:** **`412.9 ms`** (`added=0, updated=0, unchanged=2037`)
 - **Native `EXPLAIN (ANALYZE, BUFFERS)`:** `Index Scan using idx_chunks_hnsw` + `Memoize -> Index Only Scan (Heap Fetches: 0)` in **`1.886 ms`** (without `enable_seqscan = off`)
 - **Live query latency:** `vector` **`14.37 ms`** | `lexical` **`23.21 ms`** | `hybrid` (`rerank=False`) **`23.22 ms`** | `hybrid` + `bge-reranker-v2-m3-int8` CPU rerank **`16.4 s`** (why `rerank=False` is the default)
+
+**Cloud Serverless Scale (4,110 docs / 65,741 chunks, 6 collections, PostgreSQL 18.7 + `pgvector 0.8.7`, Neon `aws-sa-east-1`, TLS `verify-full`, 0 local DB RAM)**
+
+- **Storage footprint:** `570 MB` total DB size (`idx_chunks_hnsw` `122 MB` | `chunks` `100 MB` | `idx_chunks_search_trgm` `65 MB` | `idx_chunks_tsv` `36 MB` | `documents` `1.9 MB`)
+- **Warm `EXPLAIN (ANALYZE, BUFFERS)` (49,877-chunk single collection):** `Index Scan using idx_chunks_hnsw` + `Memoize -> Index Only Scan (Heap Fetches: 0)` in **`0.638 ms`** (`Planning Time: 0.976 ms`, zero disk reads)
+- **Warm cross-collection latency (6 collections, over TLS `verify-full`):** `lexical` **`60.08 ms`** | `vector` **`128.53 ms`** | `hybrid` (`rerank=False`) **`239.46 ms`** *(note: queries with zero exact GIN FTS hits fall back to `pg_trgm` `word_similarity()` scans, which can take several seconds on ~50k chunks at 0.25 CU)*
+- **Incremental rescan across all 6 collections (`--dry-run`):** **`15.65 s`** (`4,103` unchanged skipped via SHA-256)
 
 ---
 

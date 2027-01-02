@@ -25,7 +25,7 @@ from pgvector_hybrid_rag_mcp.tools import (
 )
 
 _PACKAGE_NAME = "pgvector-hybrid-rag-mcp"
-_FALLBACK_VERSION = "0.2.1"
+_FALLBACK_VERSION = "0.2.2"
 _WEBSITE_URL = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
 _ICON_URL = (
     "https://raw.githubusercontent.com/david-evaristo/"

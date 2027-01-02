@@ -238,3 +238,34 @@ def test_container_db_up_and_psql_block_remote_unless_bench(
     res = container.db_up(settings, bench=True)
     assert res["bench"] is True
     assert res["action"] == "already_running"
+
+
+def test_benchmark_settings_isolate_remote_dsn_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pgvector_hybrid_rag_mcp.benchmark.runner import _resolve_benchmark_settings
+    from pgvector_hybrid_rag_mcp.cli import build_parser
+
+    monkeypatch.setenv(
+        "RAG_PGDSN",
+        "postgresql://user:secret@ep-prod.aws.neon.tech/neondb?sslmode=verify-full",
+    )
+    monkeypatch.delenv("RAG_PGPORT", raising=False)
+    monkeypatch.delenv("RAG_BENCH_HOST", raising=False)
+
+    isolated = _resolve_benchmark_settings()
+    assert isolated.pgdsn is None
+    assert isolated.pghost == "127.0.0.1"
+    assert isolated.pgport == 5433
+    assert isolated.is_remote() is False
+
+    remote_allowed = _resolve_benchmark_settings(allow_remote=True)
+    assert remote_allowed.is_remote() is True
+
+    monkeypatch.setenv("RAG_BENCH_HOST", "db.example.com")
+    with pytest.raises(RuntimeError, match="is remote"):
+        _resolve_benchmark_settings(allow_remote=False)
+
+    parser = build_parser()
+    assert parser.parse_args(["bench"]).allow_remote is False
+    assert parser.parse_args(["bench", "--allow-remote"]).allow_remote is True

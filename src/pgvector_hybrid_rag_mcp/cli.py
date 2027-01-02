@@ -330,7 +330,7 @@ def _cmd_db_psql(args: argparse.Namespace) -> int:
 def _cmd_bench(args: argparse.Namespace) -> int:
     from pgvector_hybrid_rag_mcp.benchmark.runner import run_benchmark
 
-    run_benchmark(skip_llamaindex=args.skip_llamaindex)
+    run_benchmark(skip_llamaindex=args.skip_llamaindex, allow_remote=args.allow_remote)
     return 0
 
 
@@ -442,6 +442,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bench = sub.add_parser("bench", help="Run the 5-stage comparative retrieval benchmark.")
     p_bench.add_argument("--skip-llamaindex", action="store_true")
+    p_bench.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help=(
+            "Allow running the benchmark against a configured remote PostgreSQL endpoint "
+            "(default: isolated local loopback port 5433)."
+        ),
+    )
     p_bench.set_defaults(func=_cmd_bench)
 
     return parser

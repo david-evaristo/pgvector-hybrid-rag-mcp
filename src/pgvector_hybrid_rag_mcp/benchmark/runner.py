@@ -215,15 +215,59 @@ def _render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def run_benchmark(*, skip_llamaindex: bool = False) -> dict[str, Any]:
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _resolve_benchmark_settings(*, allow_remote: bool = False) -> Settings:
+    """Resolve isolated local benchmark settings unless ``allow_remote=True``.
+
+    By default this bypasses user-wide ``.env`` files (such as a cloud ``RAG_PGDSN``)
+    so running ``pgvector-rag bench`` never writes ``benchmark_en`` or LlamaIndex tables
+    into a production/cloud PostgreSQL database accidentally.
+    """
+    if allow_remote:
+        env_dsn = os.environ.get("RAG_PGDSN", "").strip()
+        if env_dsn:
+            return Settings()
+        return Settings(pgport=int(os.environ.get("RAG_PGPORT", "5433")))
+
+    base = Settings.model_validate({})
+    bench_host = os.environ.get("RAG_BENCH_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    if bench_host.lower() not in _LOOPBACK_HOSTS:
+        raise RuntimeError(
+            f"Benchmark target host {bench_host!r} is remote. "
+            "Start the ephemeral local container with 'pgvector-rag db up --bench' "
+            "or pass --allow-remote explicitly."
+        )
+    bench_port = int(os.environ.get("RAG_PGPORT", str(base.bench_port)))
+    return Settings.model_validate(
+        {
+            "pgdsn": None,
+            "pghost": bench_host,
+            "pgport": bench_port,
+            "pgdatabase": os.environ.get("RAG_PGDATABASE", base.pgdatabase),
+            "pguser": os.environ.get("RAG_PGUSER", base.pguser),
+            "pgpassword": os.environ.get("RAG_PGPASSWORD", base.pgpassword),
+            "pgsslmode": None,
+            "pgchannel_binding": None,
+            "pgsslrootcert": None,
+            "cache_dir": base.cache_dir,
+        }
+    )
+
+
+def run_benchmark(
+    *,
+    skip_llamaindex: bool = False,
+    allow_remote: bool = False,
+) -> dict[str, Any]:
     root = Path.cwd()
     corpus_dir = root / "corpus"
     data_dir = root / "data"
     results_dir = root / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    # Default benchmark port is 5433 unless explicitly overridden via RAG_PGPORT.
-    settings = Settings(pgport=int(os.environ.get("RAG_PGPORT", "5433")))
+    settings = _resolve_benchmark_settings(allow_remote=allow_remote)
     embed_model = os.environ.get("RAG_BENCH_EMBED_MODEL", BENCH_EMBED_MODEL)
     rerank_model = os.environ.get("RAG_BENCH_RERANK_MODEL", BENCH_RERANK_MODEL)
 
@@ -280,6 +324,9 @@ def run_benchmark(*, skip_llamaindex: bool = False) -> dict[str, Any]:
 
     filters = SearchFilters(collection=BENCH_COLLECTION)
     conn = connect(settings)
+    print(
+        f"    Connected to {conn.info.host}:{conn.info.port}/{conn.info.dbname}"
+    )
     try:
         ensure_schema(conn, embed_dim=len(chunk_embeddings[0]))
         upsert_collection_meta(
