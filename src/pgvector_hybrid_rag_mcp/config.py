@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ALLOWED_FTS_CONFIGS: frozenset[str] = frozenset({"portuguese", "english", "simple", "spanish"})
 ALLOWED_CONTAINER_RUNTIMES: frozenset[str] = frozenset({"podman", "docker"})
+ALLOWED_SSL_MODES: frozenset[str] = frozenset(
+    {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+)
+ALLOWED_CHANNEL_BINDINGS: frozenset[str] = frozenset({"disable", "prefer", "require"})
+DEFAULT_USER_ENV_FILE: Path = Path.home() / ".config" / "pgvector-hybrid-rag-mcp" / ".env"
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+_LIBPQ_HOST_RE = re.compile(r"(?:^|\s)host=(?:'([^']*)'|(\S+))")
 DEFAULT_EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DEFAULT_RERANK_MODEL = "BAAI/bge-reranker-v2-m3-int8"
 DEFAULT_EXCLUDES: list[str] = [".obsidian/**", ".trash/**", ".git/**", "07-Exports/**"]
@@ -67,22 +76,61 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix="RAG_",
-        env_file=".env",
+        env_file=(DEFAULT_USER_ENV_FILE, ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
+    pgdsn: str | None = None
     pghost: str = "127.0.0.1"
     pgport: int = 5434
     pgdatabase: str = "rag_mcp"
     pguser: str = "rag_mcp"
     pgpassword: str = "rag_mcp_local_only"
+    pgsslmode: str | None = None
+    pgchannel_binding: str | None = None
+    pgsslrootcert: str | None = None
+    pgconnect_timeout: int = Field(default=15, ge=1, le=120)
     pgimage: str = "docker.io/pgvector/pgvector:pg17"
     pgcontainer: str = "pgvector-hybrid-rag-db"
     pgvolume: str = "pgvector-hybrid-rag-data"
     bench_container: str = "pgvector-hybrid-rag-bench"
     bench_port: int = 5433
     container_runtime: str | None = None
+
+    @field_validator("pgdsn", "pgsslrootcert")
+    @classmethod
+    def normalize_optional_str(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @field_validator("pgsslmode")
+    @classmethod
+    def validate_pgsslmode(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not normalized:
+            return None
+        if normalized not in ALLOWED_SSL_MODES:
+            allowed = ", ".join(sorted(ALLOWED_SSL_MODES))
+            raise ValueError(f"Unsupported pgsslmode {value!r}; allowed: {allowed}")
+        return normalized
+
+    @field_validator("pgchannel_binding")
+    @classmethod
+    def validate_pgchannel_binding(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not normalized:
+            return None
+        if normalized not in ALLOWED_CHANNEL_BINDINGS:
+            allowed = ", ".join(sorted(ALLOWED_CHANNEL_BINDINGS))
+            raise ValueError(f"Unsupported pgchannel_binding {value!r}; allowed: {allowed}")
+        return normalized
 
     @field_validator("container_runtime")
     @classmethod
@@ -112,10 +160,52 @@ class Settings(BaseSettings):
     batch_size: int = Field(default=24, ge=1, le=256)
 
     def dsn(self) -> str:
-        return (
+        tls_params: dict[str, str] = {}
+        if self.pgsslmode:
+            tls_params["sslmode"] = self.pgsslmode
+        if self.pgchannel_binding:
+            tls_params["channel_binding"] = self.pgchannel_binding
+        if self.pgsslrootcert:
+            tls_params["sslrootcert"] = self.pgsslrootcert
+
+        if self.pgdsn:
+            raw = self.pgdsn
+            if "://" in raw:
+                parts = urlsplit(raw)
+                query_items = parse_qsl(parts.query, keep_blank_values=True)
+                existing_keys = {k.lower() for k, _ in query_items}
+                for key, val in tls_params.items():
+                    if key not in existing_keys:
+                        query_items.append((key, val))
+                new_query = urlencode(query_items)
+                return urlunsplit(
+                    (parts.scheme, parts.netloc, parts.path, new_query, parts.fragment)
+                )
+            # libpq key=value format
+            existing_kv = {m.group(1).lower() for m in re.finditer(r"(?:^|\s)([a-zA-Z_]+)=", raw)}
+            additions = [f"{k}={v}" for k, v in tls_params.items() if k not in existing_kv]
+            return f"{raw} {' '.join(additions)}".strip() if additions else raw
+
+        base = (
             f"host={self.pghost} port={self.pgport} dbname={self.pgdatabase} "
             f"user={self.pguser} password={self.pgpassword}"
         )
+        if not tls_params:
+            return base
+        extra = " ".join(f"{k}={v}" for k, v in tls_params.items())
+        return f"{base} {extra}"
+
+    def is_remote(self) -> bool:
+        """Return True when the configured PostgreSQL host is not a loopback address."""
+        host: str | None
+        if self.pgdsn:
+            if "://" in self.pgdsn:
+                host = urlsplit(self.pgdsn).hostname
+            else:
+                match = _LIBPQ_HOST_RE.search(self.pgdsn)
+                host = (match.group(1) or match.group(2)) if match else None
+            return host is not None and host.strip().lower() not in _LOOPBACK_HOSTS
+        return self.pghost.strip().lower() not in _LOOPBACK_HOSTS
 
 
 def load_collections(settings: Settings) -> tuple[dict[str, CollectionConfig], str | None]:

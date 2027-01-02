@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pgvector-hybrid-rag-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "Persistent, incremental, multilingual (PT-BR/EN) hybrid RAG MCP server and CLI backed by PostgreSQL + pgvector (HNSW), tsvector/unaccent + pg_trgm, RRF fusion, and lazy CPU ONNX cross-encoder reranking."
 readme = "README.md"
 license = "MIT"

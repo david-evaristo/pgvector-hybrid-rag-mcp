@@ -25,7 +25,7 @@ from pgvector_hybrid_rag_mcp.tools import (
 )
 
 _PACKAGE_NAME = "pgvector-hybrid-rag-mcp"
-_FALLBACK_VERSION = "0.2.0"
+_FALLBACK_VERSION = "0.2.1"
 _WEBSITE_URL = "https://github.com/david-evaristo/pgvector-hybrid-rag-mcp"
 _ICON_URL = (
     "https://raw.githubusercontent.com/david-evaristo/"
@@ -44,7 +44,7 @@ _SERVER_INSTRUCTIONS = (
     "incrementally sync one or all (collection='all') pre-configured collections (supports "
     "dry_run), and rag_explain to inspect rollback-safe EXPLAIN (ANALYZE, BUFFERS) plans. "
     "If PostgreSQL is unreachable, ask the user to start the container via "
-    "'pgvector-rag db up' and verify RAG_PGHOST / RAG_PGPORT settings."
+    "'pgvector-rag db up' and verify RAG_PGDSN / RAG_PGHOST / RAG_PGPORT settings."
 )
 
 

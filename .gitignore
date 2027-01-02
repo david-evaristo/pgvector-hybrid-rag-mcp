@@ -17,3 +17,4 @@ data/corpus_chunks.jsonl
 .codegraph/
 .idea/
 .openidea/
+.neon

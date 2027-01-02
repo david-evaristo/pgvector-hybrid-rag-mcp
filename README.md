@@ -264,11 +264,16 @@ See [`results/BENCHMARK.md`](results/BENCHMARK.md) for category breakdowns, inde
 
 | Category | Variable | Default | Description |
 |---|---|---|---|
-| **PostgreSQL** | `RAG_PGHOST` | `127.0.0.1` | PostgreSQL host |
+| **PostgreSQL** | `RAG_PGDSN` | *(unset)* | Full PostgreSQL URI or libpq DSN (overrides host/port/db/user/password). Tip: store in `~/.config/pgvector-hybrid-rag-mcp/.env` (`chmod 600`) |
+| | `RAG_PGHOST` | `127.0.0.1` | PostgreSQL host |
 | | `RAG_PGPORT` | `5434` | PostgreSQL port (`5433` for ephemeral benchmark) |
 | | `RAG_PGDATABASE` | `rag_mcp` | Target database name |
 | | `RAG_PGUSER` | `rag_mcp` | Database user |
 | | `RAG_PGPASSWORD` | `rag_mcp_local_only` | Local database password (override for remote DBs) |
+| | `RAG_PGSSLMODE` | *(unset)* | Optional TLS mode (`disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`) |
+| | `RAG_PGCHANNEL_BINDING` | *(unset)* | Optional SCRAM channel binding (`disable`, `prefer`, `require`) |
+| | `RAG_PGSSLROOTCERT` | *(unset)* | Optional CA bundle path or `system` |
+| | `RAG_PGCONNECT_TIMEOUT` | `15` | Connection timeout in seconds (1–120; helpful for serverless cold starts) |
 | **Container CLI** | `RAG_PGIMAGE` | `docker.io/pgvector/pgvector:pg17` | PostgreSQL + `pgvector` container image |
 | | `RAG_PGCONTAINER` | `pgvector-hybrid-rag-db` | Persistent container name |
 | | `RAG_PGVOLUME` | `pgvector-hybrid-rag-data` | Persistent data volume name |

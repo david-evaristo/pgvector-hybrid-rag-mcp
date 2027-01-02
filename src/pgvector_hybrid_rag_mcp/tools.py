@@ -235,6 +235,9 @@ def run_rag_list_collections(ctx: AppContext) -> dict[str, object]:
 def run_rag_status(ctx: AppContext, collection: str | None = None) -> dict[str, object]:
     conn = connect(ctx.settings)
     try:
+        connected_host = str(conn.info.host or ctx.settings.pghost)
+        connected_port = int(conn.info.port or ctx.settings.pgport)
+        connected_db = str(conn.info.dbname or ctx.settings.pgdatabase)
         pgvector_ver = get_pgvector_version(conn)
         with conn.cursor() as cur:
             cur.execute("SELECT to_regclass('public.collections');")
@@ -248,9 +251,9 @@ def run_rag_status(ctx: AppContext, collection: str | None = None) -> dict[str, 
 
     return {
         "status": "ok",
-        "host": ctx.settings.pghost,
-        "port": ctx.settings.pgport,
-        "database": ctx.settings.pgdatabase,
+        "host": connected_host,
+        "port": connected_port,
+        "database": connected_db,
         "pgvector_version": pgvector_ver,
         "collections": stats,
         "relation_sizes": sizes,

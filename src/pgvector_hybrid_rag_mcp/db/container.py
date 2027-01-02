@@ -173,6 +173,15 @@ def _container_status_dict(
     }
 
 
+def _ensure_local_target(settings: Settings, *, bench: bool) -> None:
+    if not bench and settings.is_remote():
+        raise RuntimeError(
+            "Configured PostgreSQL endpoint is remote (RAG_PGDSN / RAG_PGHOST). "
+            "'pgvector-rag db' only manages local containers; pass --bench for the "
+            "ephemeral benchmark DB or unset RAG_PGDSN to manage the local container."
+        )
+
+
 def db_up(
     settings: Settings,
     *,
@@ -181,6 +190,7 @@ def db_up(
     timeout_s: int = 60,
 ) -> dict[str, Any]:
     """Ensure the persistent or ephemeral benchmark PostgreSQL container is running."""
+    _ensure_local_target(settings, bench=bench)
     rt_name, rt_bin = resolve_runtime(runtime, settings)
     container, port, volume = _target_profile(settings, bench=bench)
     state = _inspect_state(rt_bin, container)
@@ -353,6 +363,7 @@ def db_psql(
     psql_args: list[str] | None = None,
 ) -> int:
     """Open an interactive psql session or execute psql arguments inside the container."""
+    _ensure_local_target(settings, bench=bench)
     _rt_name, rt_bin = resolve_runtime(runtime, settings)
     container, _port, _volume = _target_profile(settings, bench=bench)
     state = _inspect_state(rt_bin, container)
