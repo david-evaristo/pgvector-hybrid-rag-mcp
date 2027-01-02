@@ -303,7 +303,7 @@ See [`results/BENCHMARK.md`](results/BENCHMARK.md) for category breakdowns, inde
 
 ## 🧩 Official Agent Skill (Agensi.io)
 
-A companion **[pgvector Hybrid RAG MCP: HNSW Search, RRF & EXPLAIN](https://www.agensi.io/r/DAVIDEVARISTO?to=/skills/pgvector-hybrid-rag-mcp-hnsw-search-rrf-explain)** Agent Skill (`v1.1.0`, Free) is available on Agensi.io. It pairs with `pgvector-hybrid-rag-mcp` by adding step-by-step hybrid/multi-collection search workflows, `pgvector-rag db` container playbooks, `EXPLAIN (ANALYZE, BUFFERS)` tuning guides, read-only pre-flight checks, and client configuration generators (with optional `--pdf`).
+A companion **[pgvector Hybrid RAG MCP: HNSW Search, RRF & EXPLAIN](https://www.agensi.io/r/DAVIDEVARISTO?to=/skills/pgvector-hybrid-rag-mcp-hnsw-search-rrf-explain)** Agent Skill (`v1.2.1`, Free) is available on Agensi.io. It pairs with `pgvector-hybrid-rag-mcp` by adding step-by-step hybrid/multi-collection search workflows, `pgvector-rag db` container playbooks, `EXPLAIN (ANALYZE, BUFFERS)` tuning guides, read-only pre-flight checks, and client configuration generators (with optional `--pdf` and `--cloud-env`).
 
 ---
 
@@ -346,8 +346,8 @@ uvx --from . pgvector-rag --help
 Releases follow [Semantic Versioning](https://semver.org/). Publishing a GitHub Release automatically tests, scans, builds, and publishes `pgvector-hybrid-rag-mcp` to PyPI via Trusted Publishing (`.github/workflows/publish.yml`):
 
 ```bash
-git tag -a v0.2.0 -m "v0.2.0"
-git push origin v0.2.0
+git tag -a v0.2.2 -m "v0.2.2"
+git push origin v0.2.2
 ```
 
 ---
